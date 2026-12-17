@@ -4187,7 +4187,7 @@ var _Sources = (() => {
     return /^https?:\/\/([^/]+\.)?comix\.(to|li|st|ws)(\/|$|\?|#)/i.test(url ?? "");
   }
   var ComixToInfo = {
-    version: "1.9.37",
+    version: "1.9.38",
     name: "ComixTo",
     icon: "icon.png",
     author: "acepilot147",
@@ -4634,20 +4634,6 @@ var _Sources = (() => {
     // loads fine, so the homepage showed nothing to solve and users had to browse
     // to a title in the web view first. Verified 2026-10-14: when blocked this
     // page shows the captcha; when not, it auto-verifies and redirects to "/".
-    // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
-    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
-    // Cloudflare bypass was broken on that app version. Same request as the
-    // Async version, minus the awaited user-agent (the app applies its
-    // default UA when the request runs).
-    getCloudflareBypassRequest() {
-      return App.createRequest({
-        url: `${DOMAIN}/@waf/challenge?return=%2F`,
-        method: "GET",
-        headers: {
-          "Referer": `${DOMAIN}/`
-        }
-      });
-    }
     async getCloudflareBypassRequestAsync() {
       return App.createRequest({
         url: `${DOMAIN}/@waf/challenge?return=%2F`,
