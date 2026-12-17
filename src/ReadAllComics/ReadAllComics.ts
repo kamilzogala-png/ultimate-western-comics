@@ -28,7 +28,7 @@ import {
 const DOMAIN = "https://readallcomics.com";
 
 export const ReadAllComicsInfo: SourceInfo = {
-    version: '1.1.1',
+    version: '1.1.2',
     name: 'ReadAllComics',
     description: `Extension that pulls manga from ${DOMAIN}`,
     author: 'Karrot',
@@ -371,22 +371,6 @@ export class ReadAllComics
             id: chapterId,
             mangaId: mangaId,
             pages: pages,
-        })
-    }
-
-    // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
-    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
-    // Cloudflare bypass was broken on that app version. Same request as the
-    // Async version, minus the awaited user-agent (the app applies its
-    // default UA when the request runs).
-    getCloudflareBypassRequest(): Request {
-        return App.createRequest({
-            url: DOMAIN,
-            method: 'GET',
-            headers: {
-                'referer': DOMAIN,
-                'origin': DOMAIN
-            }
         })
     }
 
