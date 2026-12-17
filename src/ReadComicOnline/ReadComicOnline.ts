@@ -31,7 +31,7 @@ import {
 const RCO_DOMAIN = 'https://readcomiconline.li'
 
 export const ReadComicOnlineInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'ReadComicOnline',
     icon: 'icon.png',
     author: 'Ultimate Western Comics',
@@ -181,6 +181,21 @@ export class ReadComicOnline implements SearchResultsProviding, MangaProviding, 
         if (status == 503 || status == 403) {
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadComicOnline.name}> and press the cloud icon.`)
         }
+    }
+
+        // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
+    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
+    // Cloudflare bypass was broken on that app version. Same request as the
+    // Async version, minus the awaited user-agent (the app applies its
+    // default UA when the request runs).
+    getCloudflareBypassRequest(): Request {
+        return App.createRequest({
+            url: RCO_DOMAIN,
+            method: 'GET',
+            headers: {
+                referer: `${RCO_DOMAIN}/`
+            }
+        })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
