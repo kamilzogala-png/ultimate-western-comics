@@ -14935,7 +14935,7 @@ var _Sources = (() => {
     $2(".poster.grid-item").each((_, element) => {
       const unit = $2(element);
       const title = unit.find(".poster__title").text().trim();
-      const rawImage = (unit.find(".poster__img img").attr("data-src") || "").trim();
+      const rawImage = (unit.find(".poster__img img").attr("data-src") || unit.find(".poster__img img").attr("src") || "").trim();
       const image = rawImage.startsWith("/") ? `https://batcave.biz${rawImage}` : rawImage;
       const rawMangaId = unit.attr("href");
       const mangaId = rawMangaId?.replace(/^https?:\/\/batcave\.biz\//, "").replace(/\.html$/, "").trim();
@@ -14958,7 +14958,7 @@ var _Sources = (() => {
       const unit = $catalogue(element);
       const infoLink = unit.find(".readed__title a");
       const title = infoLink.text().trim();
-      const rawImage = unit.find("img").attr("data-src") || "";
+      const rawImage = unit.find("img").attr("data-src") || unit.find("img").attr("src") || "";
       const image = rawImage.startsWith("/") ? `https://batcave.biz${rawImage}` : rawImage;
       const rawMangaId = infoLink.attr("href");
       const mangaId = rawMangaId?.replace(/^https?:\/\/batcave\.biz\//, "").replace(/\.html$/, "").trim();
@@ -14981,7 +14981,7 @@ var _Sources = (() => {
     $2(".sect--latest .latest.grid-item").each((_, element) => {
       const unit = $2(element);
       const title = unit.find(".latest__title").clone().children().remove().end().text().trim();
-      const rawImage = unit.find(".latest__img img").attr("src") || "";
+      const rawImage = unit.find(".latest__img img").attr("data-src") || unit.find(".latest__img img").attr("src") || "";
       const image = rawImage.startsWith("/") ? `https://batcave.biz${rawImage}` : rawImage;
       const rawMangaId = unit.find(".latest__title").closest("a").attr("href");
       const mangaId = rawMangaId?.replace(/^https?:\/\/batcave\.biz\//, "").replace(/\.html$/, "").trim();
@@ -15010,7 +15010,7 @@ var _Sources = (() => {
     }
   }
   var BatCaveInfo = {
-    version: "0.0.12",
+    version: "0.0.13",
     name: "BatCave",
     description: `Extension that pulls manga from ${DOMAIN2}`,
     author: "Karrot",
