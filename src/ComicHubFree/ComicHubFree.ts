@@ -30,7 +30,7 @@ import {
 const CHF_DOMAIN = 'https://comichubfree.com'
 
 export const ComicHubFreeInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'ComicHubFree',
     icon: 'icon.png',
     author: 'Ultimate Western Comics',
@@ -171,6 +171,21 @@ export class ComicHubFree implements SearchResultsProviding, MangaProviding, Cha
         if (status == 503 || status == 403) {
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ComicHubFree.name}> and press the cloud icon.`)
         }
+    }
+
+        // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
+    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
+    // Cloudflare bypass was broken on that app version. Same request as the
+    // Async version, minus the awaited user-agent (the app applies its
+    // default UA when the request runs).
+    getCloudflareBypassRequest(): Request {
+        return App.createRequest({
+            url: CHF_DOMAIN,
+            method: 'GET',
+            headers: {
+                referer: `${CHF_DOMAIN}/`
+            }
+        })
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
