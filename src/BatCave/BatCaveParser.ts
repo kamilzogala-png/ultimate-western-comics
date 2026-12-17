@@ -69,7 +69,9 @@ export const parseHomeSections = async (
         const unit = $(element);
         const title = unit.find(".poster__title").text().trim();
         const rawImage = (
-            unit.find(".poster__img img").attr("data-src") || ""
+            unit.find(".poster__img img").attr("data-src")
+            || unit.find(".poster__img img").attr("src")
+            || ""
         ).trim();
         const image = rawImage.startsWith("/")
             ? `https://batcave.biz${rawImage}`
@@ -102,7 +104,7 @@ export const parseHomeSections = async (
         const unit = $catalogue(element);
         const infoLink = unit.find(".readed__title a");
         const title = infoLink.text().trim();
-        const rawImage = unit.find("img").attr("data-src") || "";
+        const rawImage = unit.find("img").attr("data-src") || unit.find("img").attr("src") || "";
         const image = rawImage.startsWith("/")
             ? `https://batcave.biz${rawImage}`
             : rawImage;
@@ -146,7 +148,7 @@ export const parseHomeSections = async (
             .end()
             .text()
             .trim();
-        const rawImage = unit.find(".latest__img img").attr("src") || "";
+        const rawImage = unit.find(".latest__img img").attr("data-src") || unit.find(".latest__img img").attr("src") || "";
         const image = rawImage.startsWith("/")
             ? `https://batcave.biz${rawImage}`
             : rawImage;

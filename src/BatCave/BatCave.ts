@@ -37,7 +37,7 @@ export function checkGuard(response: Response): void {
 }
 
 export const BatCaveInfo: SourceInfo = {
-    version: '0.0.12',
+    version: '0.0.13',
     name: 'BatCave',
     description: `Extension that pulls manga from ${DOMAIN}`,
     author: 'Karrot',
