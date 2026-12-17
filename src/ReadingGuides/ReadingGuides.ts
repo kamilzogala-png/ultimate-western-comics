@@ -86,7 +86,7 @@ const VIEW_MORE_PAGE_SIZE = 50
 
 // Folder prefix -> homepage section (custom guides first — they are his own)
 const SECTIONS: { id: string, title: string, folder: string }[] = [
-    { id: 'custom', title: 'Własne', folder: 'custom-guides/' },
+    { id: 'custom', title: 'Nowe', folder: 'custom-guides/' },
     { id: 'marvel_events', title: 'Marvel — Events', folder: 'Marvel/Events/' },
     { id: 'dc_events', title: 'DC — Events', folder: 'DC/Events/' },
     { id: 'marvel_mro', title: 'Marvel — Master Reading Order', folder: 'Marvel/Master Reading Order/' },
@@ -100,7 +100,7 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.7',
+    version: '1.0.8',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
@@ -242,7 +242,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         const category = guideCategoryFromPath(path)
         const publisher = path.split('/')[0]
         const isCustom = path.startsWith(CUSTOM_FOLDER)
-        const sourceLabel = isCustom ? 'Własne' : 'CBL-ReadingLists'
+        const sourceLabel = isCustom ? 'Nowe' : 'CBL-ReadingLists'
         return App.createSourceManga({
             id: mangaId,
             mangaInfo: App.createMangaInfo({

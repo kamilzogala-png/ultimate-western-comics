@@ -55,7 +55,10 @@ export const parseCBL = (xml: string): CBLBook[] => {
 
 // "Marvel/Events/CBH/[Marvel] [2015-2016] Secret Wars (Simplified) (CBH).cbl"
 // -> "Secret Wars (Simplified)"
-// The leading [Publisher] tag, a leading [year] / [year-year] tag and the
+// "Marvel/Events/Official/[Marvel] (2006-02) Civil War (Official).cbl"
+// -> "Civil War"
+// The leading [Publisher] tag, a leading [year] / [year-year] tag (or the
+// Official folder's leading (year-month) / (year) date in parens) and the
 // trailing (SOURCE) tag are all stripped — the title must not start with
 // a date. The trailing paren group is only stripped when it is not a
 // year, so a title like "Armageddon 2001 (2015)" keeps its year.
@@ -64,24 +67,27 @@ export const guideTitleFromPath = (path: string): string => {
     let name = file.replace(/\.cbl$/i, '')
     name = name.replace(/^\[[^\]]+\]\s*/, '')
     name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, '')
+    name = name.replace(/^\(\d{4}(?:-\d{2})?\)\s*/, '')
     const m = name.match(/^(.*?)\s*\(([^)]+)\)$/)
     if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1]
     return decodeHTMLEntity(name.trim())
 }
 
-// "[2015-2016]" / "[2026]" in the filename -> "2015–2016" / "2026", else ""
+// "[2015-2016]" / "[2026]" in the filename, or the Official folder's
+// leading "(2006-02)" / "(2013)" date -> "2015–2016" / "2026" / "2006", else ""
 export const guideYearsFromPath = (path: string): string => {
     const file = path.split('/').pop() ?? ''
     const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/)
-    if (!m) return ''
-    return m[2] ? `${m[1]}–${m[2]}` : m[1]
+    if (m) return m[2] ? `${m[1]}–${m[2]}` : m[1]
+    const p = file.match(/\(\s*(\d{4})(?:-\d{2})?\s*\)/)
+    return p ? p[1] : ''
 }
 
 // Tile subtitle: category + years, e.g. "Events / CBH · 2015–2016".
-// Custom guides (our own repo) show "Własne · 2026" instead.
+// Custom guides (our own repo) show "Nowe · 2026" instead.
 export const guideSubtitleFromPath = (path: string): string => {
     const isCustom = path.startsWith('custom-guides/')
-    const category = isCustom ? 'Własne' : guideCategoryFromPath(path)
+    const category = isCustom ? 'Nowe' : guideCategoryFromPath(path)
     const years = guideYearsFromPath(path)
     return [category, years].filter(Boolean).join(' · ')
 }
