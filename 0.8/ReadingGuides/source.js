@@ -15109,15 +15109,16 @@ var _Sources = (() => {
     const m = t.match(/\((\d{4})(?:-\d{0,4})?\)/);
     return m ? Number(m[1]) : null;
   };
+  var stripArticle = (s) => s.replace(/^(the|a|an)\s+/i, "");
   var pickSeries = (hits, series, volume) => {
-    const want = normalize(series);
+    const want = normalize(stripArticle(series));
     if (!want) return null;
     const wantYear = volume ? Number(volume) : NaN;
     let best = null;
     let bestScore = -1;
     for (const hit of hits) {
       const title = hit.title;
-      const norm = normalize(title);
+      const norm = normalize(stripArticle(title));
       const y = titleYear(title);
       let score = -1;
       if (norm === want) {
@@ -15431,7 +15432,7 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.5",
+    version: "1.0.6",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
