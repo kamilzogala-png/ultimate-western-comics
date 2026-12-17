@@ -30,6 +30,10 @@ import {
     parseRCOChapters,
     pickChapter,
     parseRCOChapterDetails,
+    BC_DOMAIN,
+    parseBatCaveSearch,
+    parseBatCaveChapters,
+    parseBatCaveChapterPages,
     CHF_DOMAIN,
     parseCHFSearch,
     parseCHFChapters,
@@ -40,12 +44,14 @@ import {
 // (https://github.com/DieselTech/CBL-ReadingLists — 1700+ reading lists in
 // .cbl format, built from CBRO / CMRO / Comic Book Herald / League of Comic
 // Geeks / Marvel Guides). A guide is an ordered list of issues; the pages
-// for each issue are fetched from readcomicsonline.ru first, and from
-// comichubfree.com as a fallback (the Hickman runs — Avengers 2012, New
-// Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at all,
-// but all three are on ComicHubFree, which needs no Cloudflare bypass).
-// The ReadComicsOnline part needs the bypass — press the cloud icon on
-// the Guides tab once.
+// for each issue are fetched from readcomicsonline.ru first, then
+// batcave.biz, then comichubfree.com (the Hickman runs — Avengers 2012,
+// New Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at
+// all; New Avengers and Secret Wars are on ComicHubFree, but the image
+// files for the whole Avengers series are dead there, so BatCave is tried
+// before ComicHubFree). The ReadComicsOnline part needs the bypass —
+// press the cloud icon on the Guides tab once; BatCave needs its own
+// bypass — press the cloud icon on the BatCave tab once.
 //
 // NOTE: Paperback sources are isolated — one source cannot hand a comic to
 // another source. This source therefore resolves and fetches the pages
@@ -65,16 +71,22 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
     { id: 'marvel_events', title: 'Marvel — Events', folder: 'Marvel/Events/' },
     { id: 'dc_events', title: 'DC — Events', folder: 'DC/Events/' },
     { id: 'marvel_mro', title: 'Marvel — Master Reading Order', folder: 'Marvel/Master Reading Order/' },
-    { id: 'dc_mro', title: 'DC — Master Reading Order', folder: 'DC/Master Reading Order/' }
+    { id: 'dc_mro', title: 'DC — Master Reading Order', folder: 'DC/Master Reading Order/' },
+    { id: 'marvel_characters', title: 'Marvel — Postacie', folder: 'Marvel/Characters/' },
+    { id: 'dc_characters', title: 'DC — Postacie', folder: 'DC/Characters/' },
+    { id: 'marvel_creators', title: 'Marvel — Twórcy', folder: 'Marvel/Creator Runs/' },
+    { id: 'dc_creators', title: 'DC — Twórcy', folder: 'DC/Creator Runs/' },
+    { id: 'marvel_teams', title: 'Marvel — Drużyny', folder: 'Marvel/Teams/' },
+    { id: 'dc_teams', title: 'DC — Drużyny', folder: 'DC/Teams/' }
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.1',
+    version: '1.0.2',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
     authorWebsite: 'https://github.com/kamilzogala-png/ultimate-western-comics',
-    description: 'Comic reading guides from CBL-ReadingLists — pick a guide and read its issues in order (via ReadComicsOnline, with ComicHubFree as fallback)',
+    description: 'Comic reading guides from CBL-ReadingLists — pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)',
     contentRating: ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -82,10 +94,10 @@ export const ReadingGuidesInfo: SourceInfo = {
 }
 
 // In-memory caches for the app session: the guide tree (756 KB, one GitHub
-// API call), parsed guides, and resolved series -> provider + id lookups.
+// API call), parsed guides, and per-provider series resolutions.
 let treeCache: string[] | null = null
 const guideCache = new Map<string, CBLBook[]>()
-const seriesCache = new Map<string, { provider: 'rco' | 'chf', id: string } | null>()
+const seriesCache = new Map<string, string | null>()
 
 const guideIdFromPath = (path: string): string => 'cbl:' + encodeURIComponent(path)
 const pathFromGuideId = (guideId: string): string => decodeURIComponent(guideId.replace(/^cbl:/, ''))
@@ -110,10 +122,19 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                 }
                 if (request.url?.startsWith(RCO_DOMAIN)) {
                     headers['referer'] = `${RCO_DOMAIN}/`
+                } else if (request.url?.startsWith(BC_DOMAIN)) {
+                    // Same headers as the BatCave source (proven in the app)
+                    headers['origin'] = BC_DOMAIN
+                    headers['referer'] = BC_DOMAIN
+                    headers['accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8'
+                    headers['accept-language'] = 'en-US,en;q=0.5'
+                    headers['accept-encoding'] = 'gzip, deflate, br'
+                    headers['x-requested-with'] = 'com.batcave.android'
                 } else if (request.url?.startsWith(CHF_DOMAIN)) {
                     headers['referer'] = `${CHF_DOMAIN}/`
                 }
                 request.headers = headers
+                request.url = request.url.replace(/^http:/, 'https:')
                 return request
             },
             interceptResponse: async (response: Response): Promise<Response> => {
@@ -196,7 +217,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                         App.createTag({ id: 'cbl', label: 'CBL-ReadingLists' })
                     ]
                 })],
-                desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, with ComicHubFree as a fallback — if an issue is on neither site, opening it shows an error.`
+                desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree — if an issue is on none of them, opening it shows an error.`
             })
         })
     }
@@ -216,17 +237,66 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         }))
     }
 
+    // Providers are tried in order — ReadComicsOnline, BatCave,
+    // ComicHubFree — and a provider that has the series but not the issue
+    // (or no pages) falls through to the next one instead of failing.
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
         const book = bookFromChapterId(chapterId)
-        const resolved = await this.resolveSeries(book)
-        if (!resolved) {
-            throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline or ComicHubFree`)
+        const errors: Error[] = []
+        for (const provider of ['rco', 'batcave', 'chf'] as const) {
+            try {
+                const id = await this.resolveSeriesFor(provider, book)
+                if (!id) continue
+                const details = await this.fetchChapterFor(provider, mangaId, chapterId, book, id)
+                if (details.pages.length > 0) return details
+            } catch (e) {
+                errors.push(e as Error)
+            }
+        }
+        // If any provider asked for a Cloudflare bypass, surface that —
+        // it tells the user what to do (tap the cloud on that tab).
+        const cfError = errors.find(e => e.message.includes('CLOUDFLARE BYPASS ERROR'))
+        if (cfError) throw cfError
+        throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline, BatCave or ComicHubFree`)
+    }
+
+    async fetchChapterFor(provider: 'rco' | 'batcave' | 'chf', mangaId: string, chapterId: string, book: CBLBook, providerMangaId: string): Promise<ChapterDetails> {
+        if (provider === 'rco') return this.getChapterDetailsRCO(mangaId, chapterId, book, providerMangaId)
+        if (provider === 'batcave') return this.getChapterDetailsBatCave(mangaId, chapterId, book, providerMangaId)
+        return this.getChapterDetailsCHF(mangaId, chapterId, book, providerMangaId)
+    }
+
+    async getChapterDetailsBatCave(mangaId: string, chapterId: string, book: CBLBook, bcMangaId: string): Promise<ChapterDetails> {
+        const chaptersRequest = App.createRequest({
+            url: `${BC_DOMAIN}/${bcMangaId}.html`,
+            method: 'GET'
+        })
+        const chaptersResponse = await this.requestManager.schedule(chaptersRequest, 1)
+        this.checkBatCaveGuard(chaptersResponse)
+        const $chapters = cheerio.load(chaptersResponse.data as string)
+        const bcChapters = parseBatCaveChapters($chapters, bcMangaId)
+
+        const chapter = pickChapter(bcChapters, book.number)
+        if (!chapter) {
+            throw new Error(`Issue ${book.series} #${book.number} was not found on BatCave (series found, issue missing)`)
         }
 
-        if (resolved.provider === 'rco') {
-            return this.getChapterDetailsRCO(mangaId, chapterId, book, resolved.id)
+        // The reader API needs the numeric news id (the prefix of the slug)
+        // and the numeric chapter id from the __DATA__ blob.
+        const newsId = bcMangaId.split('-')[0]
+        const pagesRequest = App.createRequest({
+            url: `${BC_DOMAIN}/engine/ajax/controller.php?mod=api&action=reader/getChapterData`,
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            data: `news_id=${newsId}&chapter_id=${chapter.id}`
+        })
+        const pagesResponse = await this.requestManager.schedule(pagesRequest, 1)
+        this.checkBatCaveGuard(pagesResponse)
+        const details = parseBatCaveChapterPages(pagesResponse.data as string, mangaId, chapterId)
+        if (details.pages.length === 0) {
+            throw new Error(`Issue ${book.series} #${book.number} has no pages on BatCave`)
         }
-        return this.getChapterDetailsCHF(mangaId, chapterId, book, resolved.id)
+        return details
     }
 
     async getChapterDetailsRCO(mangaId: string, chapterId: string, book: CBLBook, rcoMangaId: string): Promise<ChapterDetails> {
@@ -289,21 +359,17 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         return details
     }
 
-    // -- Series resolution: ReadComicsOnline first, ComicHubFree fallback ---
+    // -- Series resolution: ReadComicsOnline, then BatCave, then ComicHubFree
 
-    async resolveSeries(book: CBLBook): Promise<{ provider: 'rco' | 'chf', id: string } | null> {
-        const key = `${book.series}|${book.volume}`
-        if (seriesCache.has(key)) return seriesCache.get(key) as { provider: 'rco' | 'chf', id: string } | null
-
-        const rco = await this.resolveSeriesRCO(book)
-        if (rco) {
-            seriesCache.set(key, { provider: 'rco', id: rco })
-            return { provider: 'rco', id: rco }
-        }
-        const chf = await this.resolveSeriesCHF(book)
-        const resolved = chf ? { provider: 'chf' as const, id: chf } : null
-        seriesCache.set(key, resolved)
-        return resolved
+    async resolveSeriesFor(provider: 'rco' | 'batcave' | 'chf', book: CBLBook): Promise<string | null> {
+        const key = `${provider}|${book.series}|${book.volume}`
+        if (seriesCache.has(key)) return seriesCache.get(key) as string | null
+        let id: string | null = null
+        if (provider === 'rco') id = await this.resolveSeriesRCO(book)
+        else if (provider === 'batcave') id = await this.resolveSeriesBatCave(book)
+        else id = await this.resolveSeriesCHF(book)
+        seriesCache.set(key, id)
+        return id
     }
 
     async resolveSeriesRCO(book: CBLBook): Promise<string | null> {
@@ -315,6 +381,24 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         this.CloudFlareError(response.status)
         this.checkChallengePage(response.data as string)
         const hits = parseRCOSearch(response.data as string)
+        const best = pickSeries(hits, book.series, book.volume)
+        return best ? best.id : null
+    }
+
+    async resolveSeriesBatCave(book: CBLBook): Promise<string | null> {
+        // Fetch pages 1 and 2 of the search — the main series is not always
+        // the first result.
+        const hits: { id: string, title: string }[] = []
+        for (const page of [1, 2]) {
+            const request = App.createRequest({
+                url: `${BC_DOMAIN}/search/${encodeURIComponent(book.series)}/page/${page}/`,
+                method: 'GET'
+            })
+            const response = await this.requestManager.schedule(request, 1)
+            this.checkBatCaveGuard(response)
+            const $ = cheerio.load(response.data as string)
+            hits.push(...parseBatCaveSearch($))
+        }
         const best = pickSeries(hits, book.series, book.volume)
         return best ? best.id : null
     }
@@ -396,6 +480,17 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
     CloudFlareError(status: number): void {
         if (status == 503 || status == 403) {
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadingGuides.name}> and press the cloud icon.`)
+        }
+    }
+
+    // BatCave's challenge detection, mirrored from the BatCave source: the
+    // challenge page can come back as HTTP 200. Its bypass is separate —
+    // the cloud button on the BatCave tab, not on the Guides tab.
+    checkBatCaveGuard(response: Response): void {
+        const body = response.data as string ?? ''
+        const isChallengePage = body.includes('powNonce') && body.includes('"/_v"')
+        if (response.headers?.location?.includes('/_c?') || response.status === 403 || response.status === 503 || isChallengePage) {
+            throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of BatCave and press the cloud icon.`)
         }
     }
 

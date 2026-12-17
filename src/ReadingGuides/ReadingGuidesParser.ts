@@ -98,6 +98,11 @@ export interface SeriesHit {
     title: string
 }
 
+// Shared text helper (used by the BatCave, ComicHubFree and RCO parsers
+// alike — it must be defined before them, not inside one section).
+const chfClean = (value: string | undefined): string =>
+    decodeHTMLEntity((value ?? '').replace(/\s+/g, ' ').trim())
+
 export const parseRCOSearch = (data: string): SeriesHit[] => {
     const hits: SeriesHit[] = []
     try {
@@ -255,6 +260,101 @@ export const parseRCOChapterDetails = ($: CheerioAPI, mangaId: string, chapterId
 }
 
 // ---------------------------------------------------------------------------
+// BatCave fallback — BatCave (batcave.biz) has the Hickman Avengers run,
+// whose images are dead on ComicHubFree. Search:
+//   GET /search/<title>/page/<n>/  (HTML, .readed units; mangaId is the
+//   slug without ".html", e.g. "1234-avengers")
+// Chapters come from a window.__DATA__ JSON blob on the series page
+// (GET /<mangaId>.html); pages come from a POST to the reader API:
+//   POST /engine/ajax/controller.php?mod=api&action=reader/getChapterData
+//   data: news_id=<numeric prefix of mangaId>&chapter_id=<chapter id>
+//   -> { success, data: { images: [...] } }
+// Parsing mirrors the BatCave source in this repo. BatCave is behind
+// Cloudflare; the app passes it with the cloud button on the BatCave tab
+// (the Guides tab's cloud button only bypasses ReadComicsOnline).
+// ---------------------------------------------------------------------------
+
+export const BC_DOMAIN = 'https://batcave.biz'
+
+export const parseBatCaveSearch = ($: CheerioAPI): SeriesHit[] => {
+    const hits: SeriesHit[] = []
+    const seen = new Set<string>()
+    for (const unit of $('.readed').toArray()) {
+        const $unit = $(unit)
+        const $link = $unit.find('.readed__title a')
+        const title = chfClean($link.text())
+        const rawId = $link.attr('href') ?? ''
+        const mangaId = rawId
+            .replace(/^https?:\/\/batcave\.biz\//, '')
+            .replace(/\.html$/, '')
+            .trim()
+        if (!title || !mangaId || seen.has(mangaId)) continue
+        seen.add(mangaId)
+        hits.push({ id: mangaId, title: decodeHTMLEntity(title) })
+    }
+    return hits
+}
+
+export const parseBatCaveChapters = ($: CheerioAPI, mangaId: string): Chapter[] => {
+    const chapterScript = $('.page__chapters-list script')
+        .filter((_, el) => {
+            const content = $(el).html()
+            return content ? content.includes('__DATA__') : false
+        })
+        .first()
+        .html() || ''
+
+    const jsonMatch = chapterScript.match(/window\.__DATA__\s*=\s*({[\s\S]*?});/)
+    if (!jsonMatch || !jsonMatch[1]) {
+        throw new Error('No JSON data found')
+    }
+    const parsedData = JSON.parse(jsonMatch[1]) as {
+        chapters?: { id: number, posi: number, title: string, date: string }[]
+    }
+
+    const chapters: Chapter[] = []
+    for (const chapter of parsedData.chapters ?? []) {
+        if (!chapter.id || typeof chapter.id !== 'number') continue
+        const [day, month, year] = chapter.date.split('.').map(Number)
+        const isoDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+        chapters.push(App.createChapter({
+            id: chapter.id.toString(),
+            chapNum: chapter.posi,
+            name: decodeHTMLEntity(chapter.title || `Chapter ${chapter.posi}`),
+            time: new Date(isoDate),
+            langCode: '🇬🇧'
+        }))
+    }
+
+    if (chapters.length == 0) {
+        throw new Error(`Couldn't find any chapters for mangaId: ${mangaId}!`)
+    }
+    return chapters
+}
+
+const bcNormalizeImageUrl = (raw: string): string => {
+    const url = raw.replace(/\\\//g, '/').trim()
+    if (url.startsWith('http')) return url
+    return url.startsWith('/') ? `${BC_DOMAIN}${url}` : `${BC_DOMAIN}/${url}`
+}
+
+export const parseBatCaveChapterPages = (data: string, mangaId: string, chapterId: string): ChapterDetails => {
+    const parsed = JSON.parse(data) as {
+        success?: boolean
+        data?: { images?: string[] }
+    }
+    const pages = (parsed.data?.images ?? []).map(bcNormalizeImageUrl)
+    if (pages.length == 0) {
+        throw new Error(`Couldn't find any pages for chapterId: ${chapterId}!`)
+    }
+    return App.createChapterDetails({
+        id: chapterId,
+        mangaId: mangaId,
+        pages: pages
+    })
+}
+
+// ---------------------------------------------------------------------------
 // ComicHubFree fallback — the Hickman runs (Avengers 2012, New Avengers
 // 2013, Secret Wars 2015) are NOT on readcomicsonline.ru at all (search
 // returns 0 hits, direct slugs 404), but all three ARE on
@@ -272,9 +372,6 @@ const CHF_MONTHS: Record<string, number> = {
     Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
     Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11
 }
-
-const chfClean = (value: string | undefined): string =>
-    decodeHTMLEntity((value ?? '').replace(/\s+/g, ' ').trim())
 
 const chfAbsUrl = (value: string | undefined, base: string): string => {
     if (!value) return ''
