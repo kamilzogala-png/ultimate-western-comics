@@ -15070,22 +15070,64 @@ var _Sources = (() => {
     }
     return books;
   };
+  var SOURCE_TAGS = /* @__PURE__ */ new Set([
+    "WEB-CBRO",
+    "WEB-LOCG",
+    "MG",
+    "LoCG",
+    "LOCG",
+    "UXRO",
+    "Official",
+    "CBRO",
+    "CBT",
+    "CBH",
+    "HTLC",
+    "Marvel Comics",
+    "DC Comics",
+    "Image Comics",
+    "Archie",
+    "Marvel",
+    "DC",
+    "Image",
+    "IDW",
+    "Valiant",
+    "Vertigo",
+    "Comic Book Herald"
+  ]);
   var guideTitleFromPath = (path) => {
     const file = path.split("/").pop() ?? path;
     let name = file.replace(/\.cbl$/i, "");
-    name = name.replace(/^\[[^\]]+\]\s*/, "");
-    name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, "");
-    name = name.replace(/^\(\d{4}(?:-\d{2})?\)\s*/, "");
-    const m = name.match(/^(.*?)\s*\(([^)]+)\)$/);
-    if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1];
+    for (; ; ) {
+      const m = name.match(/^\[[^\]]+\]\s*(.+)$/);
+      if (!m) break;
+      name = m[1];
+    }
+    name = name.replace(/^\(\d{4}(?:-\d{2}|-\d{4})?\)\s*/, "");
+    for (; ; ) {
+      const m = name.match(/^(.*?)\s*\(([^)]+)\)$/);
+      if (!m || !SOURCE_TAGS.has(m[2])) break;
+      name = m[1];
+    }
+    for (; ; ) {
+      const m = name.match(/^(.*?)\s*\[\d{4}(?:-(?:\d{4}|Present|Now))?\]$/i);
+      if (!m) break;
+      name = m[1];
+    }
+    const y = name.match(/^(\d{4}(?:-\d{4})?)\s*(?:-\s*)?(.+)$/);
+    if (y && !y[2].startsWith(":") && (y[2].includes(" ") || /^\d+$/.test(y[2]))) name = y[2];
+    name = name.replace(/^Part\s+[\d.]+\s+(.+)$/i, "$1");
     return decode(name.trim());
   };
   var guideYearsFromPath = (path) => {
     const file = path.split("/").pop() ?? "";
-    const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/);
+    const m = file.match(/\[(\d{4})(?:-(\d{4}|Present|Now))?\]/i);
     if (m) return m[2] ? `${m[1]}\u2013${m[2]}` : m[1];
-    const p = file.match(/\(\s*(\d{4})(?:-\d{2})?\s*\)/);
-    return p ? p[1] : "";
+    const p = file.match(/\(\s*(\d{4})(?:-(\d{2}|\d{4}))?\s*\)/);
+    if (p) return p[2] && p[2].length === 4 ? `${p[1]}\u2013${p[2]}` : p[1];
+    const rest = file.replace(/^\[[^\]]+\]\s*/, "");
+    const b = rest.match(/^(\d{4})(?:-(\d{4}))?/);
+    if (b) return b[2] ? `${b[1]}\u2013${b[2]}` : b[1];
+    return "";
   };
   var guideSubtitleFromPath = (path) => {
     const isCustom = path.startsWith("custom-guides/");
@@ -15456,7 +15498,7 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.8",
+    version: "1.0.9",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
