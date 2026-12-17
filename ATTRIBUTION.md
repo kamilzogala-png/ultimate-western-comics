@@ -1,7 +1,7 @@
 # Attribution
 
-This repo combines existing open-source Paperback 0.8 sources with two new
-ones written for it. Original authors and licenses are preserved.
+This repo combines existing open-source Paperback 0.8 sources with new ones
+written for it. Original authors and licenses are preserved.
 
 ## Reused sources (copied, not rewritten)
 
@@ -44,3 +44,12 @@ ReadComicsOnline keeps its own MIT LICENSE file in its source folder.
   against live pages of readcomiconline.li. The Cinder source targets
   `rcostation.xyz`, which is unresolvable; this source targets the live
   domain `readcomiconline.li` instead.
+- **OceComic 1.0.0** — new Paperback 0.8 source for ocecomic.com,
+  written in TypeScript modelled on Netsky's ReadComicsOnline. The site
+  structure (search `GET /search/<query>`, lists `/comic` = latest and
+  `/comic/all/popular`, pagination `/comic/all/latest/page/<n>` and
+  `/comic/all/popular/page/<n>`, details `/comic/<id>/<slug>`, chapters
+  `/comic/<id>/<issue-number>`, all page images on one chapter page as
+  Blogger-hosted JPEGs in `div.pages`) was verified against live pages of
+  ocecomic.com on 2026-12-17. No Cloudflare challenge was observed, so the
+  source declares no Cloudflare bypass intent.

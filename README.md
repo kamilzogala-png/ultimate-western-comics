@@ -18,6 +18,7 @@ One Paperback **0.8** extension repo with all free western-comics sources in one
 | NewComic | 1.0.2 | newcomic.info | Browse & search work; **download-only — no online reader** (see below) |
 | ComixTo | 1.9.38 | comix.li | Works |
 | ComicHubFree | 1.0.2 | comichubfree.com | New, written for this repo — site is behind Cloudflare, bypass implemented |
+| OceComic | 1.0.0 | ocecomic.com | New, written for this repo — no Cloudflare observed; chapter pages are Blogger-hosted JPEGs, all on one page |
 | ReadingGuides | 1.0.9 | CBL-ReadingLists (GitHub) + readcomicsonline.ru / batcave.biz / comichubfree.com | New, written for this repo — reading guides (1700+ lists in .cbl format) fetched live from GitHub; issues are read via ReadComicsOnline first, then BatCave (search pages 1-3), then ComicHubFree (the Hickman runs — Avengers 2012, New Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at all; New Avengers and Secret Wars are on ComicHubFree, but the image files for the whole Avengers series are dead there, so BatCave is tried before ComicHubFree). Discover has 10 sections: Marvel/DC Events, Master Reading Order, Characters, Creator Runs, Teams. ReadComicsOnline needs the Cloudflare bypass (cloud button on the Guides tab); BatCave needs its own bypass (cloud button on the BatCave tab) |
 
 Removed 2026-12-17: **ReadAllComics** (readallcomics.com — domain parked, site inactive since 2024) and **ReadComicOnline** (readcomiconline.li — domain dead, no longer resolves). Both pointed at dead sites, so their Discover/Search could never work.
@@ -40,6 +41,21 @@ Not included: **ComicExtra** (domains dead/parked — comicextra.com is a Sedo
 parked page, azcomix.me shows "Coming Soon") and **GetComics** (a download
 site for CBZ/PDF files, not a page-image reader — it does not fit the
 Paperback source model).
+
+**XOXOComic (xoxocomic.com) — investigated 2026-12-17, NOT added:** the
+site's structure parses fine (browse/search/details, chapter list, an
+"All pages" reader view at `/comic/<slug>/<chapter>/all` listing every page
+URL), but the chapter-image route itself is broken server-side: every page
+image URL (`/comic/<slug>/<chapter>/<id>/<n>.jpg` from the page's own
+`data-original` attributes) returns the site's own 404 page — verified with
+curl (browser UA, image Accept header, Referer, cookies, HTTP/2, Googlebot
+UA, Google Translate proxy) and with a cache-busting query (`cf-cache-status:
+MISS`, so the 404 comes from the origin, not Cloudflare's cache). Covers
+(`/images/series/*.jpg`) and the logo load fine as real JPEGs/PNGs, so only
+the chapter-image route is dead. A Paperback source built on it would browse
+fine but show broken pages, so it was left out. Worth one re-check in a real
+browser later: if the images load there, the parser design is already mapped
+out (see the 2026-12-17 work notes) and the source can be built quickly.
 
 ## Add this repo in Paperback 0.8
 
@@ -76,7 +92,8 @@ folder is what GitHub Pages serves.
 ## Credits
 
 See [ATTRIBUTION.md](ATTRIBUTION.md). Reused sources keep their original
-authors and licenses; the two new sources (ComicHubFree, ReadComicOnline)
+authors and licenses; the new sources (ComicHubFree, ReadComicOnline,
+NewComic, OceComic)
 were written for this repo and are GPL-3.0-or-later.
 
 ## Legal note
