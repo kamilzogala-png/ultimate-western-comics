@@ -15431,7 +15431,7 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.4",
+    version: "1.0.5",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
@@ -15484,6 +15484,13 @@ var _Sources = (() => {
           }
         }
       });
+      // Which domain the Guides tab's cloud button should bypass.
+      // The BatCave tab's cloud pass does NOT help this source — the
+      // bypass cookie is per-source, proven 17 Dec: Kamil tapped the
+      // cloud on the BatCave tab and Guides' BatCave requests still got
+      // the challenge. So when a BatCave request is challenged, the next
+      // cloud tap on the Guides tab opens batcave.biz instead.
+      this.cloudflareTarget = "rco";
     }
     getMangaShareUrl(mangaId) {
       return `https://github.com/${CBL_REPO}/blob/main/${pathFromGuideId(mangaId)}`;
@@ -15593,8 +15600,13 @@ var _Sources = (() => {
             failures.push(`${names[provider]}: issue not found`);
             continue;
           }
+          const firstPage = details.pages[0];
+          if (!firstPage) {
+            failures.push(`${names[provider]}: first page has no image URL`);
+            continue;
+          }
           const probe = await this.requestManager.schedule(
-            App.createRequest({ url: details.pages[0].image, method: "GET" }),
+            App.createRequest({ url: firstPage, method: "GET" }),
             1
           );
           if (probe.status < 200 || probe.status >= 300) {
@@ -15799,30 +15811,49 @@ var _Sources = (() => {
     // -- Cloudflare (readcomicsonline.ru) ------------------------------------
     CloudFlareError(status) {
       if (status == 503 || status == 403) {
+        this.cloudflareTarget = "rco";
         throw new Error(`CLOUDFLARE BYPASS ERROR:
 Please go to the homepage of <${_ReadingGuides.name}> and press the cloud icon.`);
       }
     }
     // BatCave's challenge detection, mirrored from the BatCave source: the
-    // challenge page can come back as HTTP 200. Its bypass is separate —
-    // the cloud button on the BatCave tab, not on the Guides tab.
+    // challenge page can come back as HTTP 200. Its bypass lives on the
+    // Guides tab (cloudflareTarget), NOT on the BatCave tab — the
+    // BatCave tab's cookie does not reach this source.
     checkBatCaveGuard(response) {
       const body = response.data ?? "";
       const isChallengePage = body.includes("powNonce") && body.includes('"/_v"');
       if (response.headers?.location?.includes("/_c?") || response.status === 403 || response.status === 503 || isChallengePage) {
+        this.cloudflareTarget = "batcave";
         throw new Error(`CLOUDFLARE BYPASS ERROR:
-Please go to the homepage of BatCave and press the cloud icon.`);
+Please go to the homepage of <${_ReadingGuides.name}> and press the cloud icon.`);
       }
     }
     // Cloudflare often serves its challenge page with HTTP 200, so the status
     // check above does not catch it.
     checkChallengePage(data2) {
       if (data2.includes("Just a moment...") || data2.includes("cf-challenge") || data2.includes("challenges.cloudflare.com") || data2.includes("Attention Required") || data2.includes("Checking if the site connection is secure")) {
+        this.cloudflareTarget = "rco";
         throw new Error(`CLOUDFLARE BYPASS ERROR:
 Please go to the homepage of <${_ReadingGuides.name}> and press the cloud icon.`);
       }
     }
     async getCloudflareBypassRequestAsync() {
+      if (this.cloudflareTarget === "batcave") {
+        return App.createRequest({
+          url: BC_DOMAIN,
+          method: "GET",
+          headers: {
+            "origin": BC_DOMAIN,
+            "referer": BC_DOMAIN,
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+            "accept-language": "en-US,en;q=0.5",
+            "accept-encoding": "gzip, deflate, br",
+            "x-requested-with": "com.batcave.android",
+            "user-agent": await this.requestManager.getDefaultUserAgent()
+          }
+        });
+      }
       return App.createRequest({
         url: RCO_DOMAIN2,
         method: "GET",
