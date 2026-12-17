@@ -143,7 +143,7 @@ export const parseHomeSections = ($: CheerioAPI, sectionCallback: (section: Home
     }
 
     hotSection.items = hotSection_Array
-    sectionCallback(hotSection)
+    if (hotSection_Array.length > 0) sectionCallback(hotSection)
 
     // Latest
     const latestSection_Array: PartialSourceManga[] = []
@@ -165,7 +165,7 @@ export const parseHomeSections = ($: CheerioAPI, sectionCallback: (section: Home
     }
 
     latestSection.items = latestSection_Array
-    sectionCallback(latestSection)
+    if (latestSection_Array.length > 0) sectionCallback(latestSection)
 
     // Popular
     const popularSection_Array: PartialSourceManga[] = []
@@ -185,7 +185,7 @@ export const parseHomeSections = ($: CheerioAPI, sectionCallback: (section: Home
     }
 
     popularSection.items = popularSection_Array
-    sectionCallback(popularSection)
+    if (popularSection_Array.length > 0) sectionCallback(popularSection)
 }
 
 export const parseViewMore = ($: CheerioAPI): PartialSourceManga[] => {

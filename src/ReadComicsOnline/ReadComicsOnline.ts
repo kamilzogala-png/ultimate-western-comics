@@ -31,7 +31,7 @@ import {
 const RCO_DOMAIN = 'https://readcomicsonline.ru'
 
 export const ReadComicsOnlineInfo: SourceInfo = {
-    version: '2.0.6',
+    version: '2.0.8',
     name: 'ReadComicsOnline',
     icon: 'icon.png',
     author: 'Netsky',
@@ -77,6 +77,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const $ = cheerio.load(response.data as string)
         return parseMangaDetails($, mangaId)
     }
@@ -89,6 +90,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const $ = cheerio.load(response.data as string)
         return parseChapters($, mangaId)
     }
@@ -101,6 +103,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const $ = cheerio.load(response.data as string)
         return parseChapterDetails($, mangaId, chapterId)
     }
@@ -113,6 +116,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const $ = cheerio.load(response.data as string)
         parseHomeSections($, sectionCallback)
     }
@@ -139,6 +143,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const $ = cheerio.load(response.data as string)
 
         const manga = parseViewMore($)
@@ -157,6 +162,7 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
         const response = await this.requestManager.schedule(request, 1)
         this.CloudFlareError(response.status)
+        this.checkChallengePage(response.data as string)
         const manga = parseSearch(response.data as string)
 
         return App.createPagedResults({
@@ -167,6 +173,22 @@ export class ReadComicsOnline implements SearchResultsProviding, MangaProviding,
 
     CloudFlareError(status: number): void {
         if (status == 503 || status == 403) {
+            throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadComicsOnline.name}> and press the cloud icon.`)
+        }
+    }
+
+    // Cloudflare often serves its challenge page with HTTP 200, so the status
+    // check above does not catch it. The challenge page contains none of the
+    // site's content, so without this check the parser silently returns empty
+    // sections / "no chapters" instead of telling the user to press the cloud.
+    checkChallengePage(data: string): void {
+        if (
+            data.includes('Just a moment...') ||
+            data.includes('cf-challenge') ||
+            data.includes('challenges.cloudflare.com') ||
+            data.includes('Attention Required') ||
+            data.includes('Checking if the site connection is secure')
+        ) {
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadComicsOnline.name}> and press the cloud icon.`)
         }
     }
