@@ -23,6 +23,7 @@ import {
     CBLBook,
     parseCBL,
     guideTitleFromPath,
+    guideSubtitleFromPath,
     guideSourceTag,
     guideCategoryFromPath,
     parseRCOSearch,
@@ -43,8 +44,10 @@ import {
 // Reading guides from the CBL-ReadingLists database
 // (https://github.com/DieselTech/CBL-ReadingLists — 1700+ reading lists in
 // .cbl format, built from CBRO / CMRO / Comic Book Herald / League of Comic
-// Geeks / Marvel Guides). A guide is an ordered list of issues; the pages
-// for each issue are fetched from readcomicsonline.ru first, then
+// Geeks / Marvel Guides), plus our own custom guides from the
+// custom-guides/ folder in this repo (guides CBL does not have yet —
+// new events like Avengers: Armageddon 2026, transcribed from Comic Book
+// Herald). A guide is an ordered list of issues; the pages for each issue
 // batcave.biz, then comichubfree.com (the Hickman runs — Avengers 2012,
 // New Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at
 // all; New Avengers and Secret Wars are on ComicHubFree, but the image
@@ -64,11 +67,26 @@ const CBL_TREE_URL = `https://api.github.com/repos/${CBL_REPO}/git/trees/main?re
 const CBL_RAW_BASE = `https://raw.githubusercontent.com/${CBL_REPO}/main/`
 const RCO_DOMAIN = 'https://readcomicsonline.ru'
 
+// Custom guides live in our own repo (guides the CBL database does not
+// have yet — e.g. new events like Avengers: Armageddon 2026, transcribed
+// from Comic Book Herald). Adding one is just dropping a .cbl file into
+// custom-guides/ — no code change needed.
+const CUSTOM_REPO = 'kamilzogala-png/ultimate-western-comics'
+const CUSTOM_TREE_URL = `https://api.github.com/repos/${CUSTOM_REPO}/git/trees/main?recursive=1`
+const CUSTOM_RAW_BASE = `https://raw.githubusercontent.com/${CUSTOM_REPO}/main/`
+const CUSTOM_FOLDER = 'custom-guides/'
+
+// Tile / details cover for every guide (the source's own icon —
+// per-guide covers would need a cover lookup per tile, too slow for
+// 20-tile sections, so all guides share this one).
+const GUIDE_COVER = `${CUSTOM_RAW_BASE}src/ReadingGuides/includes/icon.png`
+
 const SECTION_PAGE_SIZE = 20
 const VIEW_MORE_PAGE_SIZE = 50
 
-// Folder prefix -> homepage section
+// Folder prefix -> homepage section (custom guides first — they are his own)
 const SECTIONS: { id: string, title: string, folder: string }[] = [
+    { id: 'custom', title: 'Własne', folder: 'custom-guides/' },
     { id: 'marvel_events', title: 'Marvel — Events', folder: 'Marvel/Events/' },
     { id: 'dc_events', title: 'DC — Events', folder: 'DC/Events/' },
     { id: 'marvel_mro', title: 'Marvel — Master Reading Order', folder: 'Marvel/Master Reading Order/' },
@@ -82,12 +100,12 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.6',
+    version: '1.0.7',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
     authorWebsite: 'https://github.com/kamilzogala-png/ultimate-western-comics',
-    description: 'Comic reading guides from CBL-ReadingLists — pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)',
+    description: 'Comic reading guides from CBL-ReadingLists (plus custom guides like Avengers: Armageddon from our repo) — pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)',
     contentRating: ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -150,6 +168,9 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
 
     // -- Guide database -----------------------------------------------------
 
+    // The CBL tree plus our own custom guides (custom first). A failing
+    // custom tree must not break Discover — it is additive, so it is
+    // skipped silently and only the CBL guides are shown.
     async getGuideTree(): Promise<string[]> {
         if (treeCache) return treeCache
         const request = App.createRequest({
@@ -168,18 +189,36 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         if (parsed.truncated) {
             throw new Error('Guide list is too large to load — please report this')
         }
-        treeCache = (parsed.tree ?? [])
+        const cblPaths = (parsed.tree ?? [])
             .filter((e: { type: string, path: string }) => e.type === 'blob' && e.path.endsWith('.cbl'))
             .map((e: { path: string }) => e.path)
+        const customPaths = await this.getCustomGuidePaths().catch(() => [] as string[])
+        treeCache = [...customPaths, ...cblPaths]
         return treeCache as string[]
+    }
+
+    async getCustomGuidePaths(): Promise<string[]> {
+        const request = App.createRequest({
+            url: CUSTOM_TREE_URL,
+            method: 'GET',
+            headers: { 'accept': 'application/vnd.github+json' }
+        })
+        const response = await this.requestManager.schedule(request, 1)
+        if (response.status !== 200 || !response.data) return []
+        const parsed = JSON.parse(response.data as string)
+        if (parsed.truncated) return []
+        return (parsed.tree ?? [])
+            .filter((e: { type: string, path: string }) => e.type === 'blob' && e.path.startsWith(CUSTOM_FOLDER) && e.path.endsWith('.cbl'))
+            .map((e: { path: string }) => e.path)
     }
 
     async getGuideBooks(guideId: string): Promise<CBLBook[]> {
         const cached = guideCache.get(guideId)
         if (cached) return cached
         const path = pathFromGuideId(guideId)
+        const rawBase = path.startsWith(CUSTOM_FOLDER) ? CUSTOM_RAW_BASE : CBL_RAW_BASE
         const request = App.createRequest({
-            url: CBL_RAW_BASE + path.split('/').map(encodeURIComponent).join('/'),
+            url: rawBase + path.split('/').map(encodeURIComponent).join('/'),
             method: 'GET'
         })
         const response = await this.requestManager.schedule(request, 1)
@@ -202,23 +241,25 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         const tag = guideSourceTag(path)
         const category = guideCategoryFromPath(path)
         const publisher = path.split('/')[0]
+        const isCustom = path.startsWith(CUSTOM_FOLDER)
+        const sourceLabel = isCustom ? 'Własne' : 'CBL-ReadingLists'
         return App.createSourceManga({
             id: mangaId,
             mangaInfo: App.createMangaInfo({
                 titles: [guideTitleFromPath(path)],
-                image: '',
+                image: GUIDE_COVER,
                 status: 'Completed',
-                author: tag ? `CBL-ReadingLists (${tag})` : 'CBL-ReadingLists',
+                author: tag ? `${sourceLabel} (${tag})` : sourceLabel,
                 artist: '',
                 tags: [App.createTagSection({
                     id: '0',
                     label: 'guide',
                     tags: [
                         App.createTag({ id: publisher.toLowerCase().replace(/\s+/g, '-'), label: publisher }),
-                        App.createTag({ id: 'cbl', label: 'CBL-ReadingLists' })
+                        App.createTag({ id: isCustom ? 'custom' : 'cbl', label: sourceLabel })
                     ]
                 })],
-                desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree — if an issue is on none of them, opening it shows an error.`
+                desc: `Reading guide from ${sourceLabel}${isCustom ? '' : ` (${category})`}. ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree — if an issue is on none of them, opening it shows an error.`
             })
         })
     }
@@ -437,10 +478,21 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
 
     // -- Homepage sections / view more / search ------------------------------
 
+    // Sections, view-more and search all sort alphabetically by the
+    // cleaned title — the raw tree order (filenames starting with
+    // "[Marvel] [2015-2016] ...") is not a usable order.
+    sortGuidePaths(paths: string[]): string[] {
+        return [...paths].sort((a, b) => {
+            const ta = guideTitleFromPath(a).toLowerCase()
+            const tb = guideTitleFromPath(b).toLowerCase()
+            return ta < tb ? -1 : ta > tb ? 1 : 0
+        })
+    }
+
     async getHomePageSections(sectionCallback: (section: HomeSection) => void): Promise<void> {
         const tree = await this.getGuideTree()
         for (const section of SECTIONS) {
-            const paths = tree.filter(p => p.startsWith(section.folder))
+            const paths = this.sortGuidePaths(tree.filter(p => p.startsWith(section.folder)))
             const items = paths.slice(0, SECTION_PAGE_SIZE).map(p => this.guideTile(p))
             if (items.length === 0) continue
             sectionCallback(App.createHomeSection({
@@ -460,7 +512,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         }
         const page: number = metadata?.page ?? 1
         const tree = await this.getGuideTree()
-        const paths = tree.filter(p => p.startsWith(section.folder))
+        const paths = this.sortGuidePaths(tree.filter(p => p.startsWith(section.folder)))
         const start = (page - 1) * VIEW_MORE_PAGE_SIZE
         const items = paths.slice(start, start + VIEW_MORE_PAGE_SIZE).map(p => this.guideTile(p))
         const nextMetadata = start + VIEW_MORE_PAGE_SIZE < paths.length ? { page: page + 1 } : undefined
@@ -472,8 +524,9 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         const page: number = (query as unknown as { page?: number }).page ?? 1
         const tree = await this.getGuideTree()
         const matches = q
-            ? tree.filter(p => guideTitleFromPath(p).toLowerCase().includes(q))
-            : tree
+            ? this.sortGuidePaths(tree.filter(p =>
+                (guideTitleFromPath(p) + ' ' + guideSubtitleFromPath(p)).toLowerCase().includes(q)))
+            : this.sortGuidePaths(tree)
         const start = (page - 1) * VIEW_MORE_PAGE_SIZE
         const items = matches.slice(start, start + VIEW_MORE_PAGE_SIZE).map(p => this.guideTile(p))
         const nextMetadata = start + VIEW_MORE_PAGE_SIZE < matches.length ? { page: page + 1 } : undefined
@@ -483,9 +536,9 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
     guideTile(path: string) {
         return App.createPartialSourceManga({
             mangaId: guideIdFromPath(path),
-            image: '',
+            image: GUIDE_COVER,
             title: guideTitleFromPath(path),
-            subtitle: guideCategoryFromPath(path)
+            subtitle: guideSubtitleFromPath(path)
         })
     }
 

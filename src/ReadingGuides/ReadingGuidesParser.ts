@@ -54,11 +54,36 @@ export const parseCBL = (xml: string): CBLBook[] => {
 }
 
 // "Marvel/Events/CBH/[Marvel] [2015-2016] Secret Wars (Simplified) (CBH).cbl"
-// -> "[2015-2016] Secret Wars (Simplified) (CBH)"
+// -> "Secret Wars (Simplified)"
+// The leading [Publisher] tag, a leading [year] / [year-year] tag and the
+// trailing (SOURCE) tag are all stripped — the title must not start with
+// a date. The trailing paren group is only stripped when it is not a
+// year, so a title like "Armageddon 2001 (2015)" keeps its year.
 export const guideTitleFromPath = (path: string): string => {
     const file = path.split('/').pop() ?? path
-    const noExt = file.replace(/\.cbl$/i, '')
-    return decodeHTMLEntity(noExt.replace(/^\[[^\]]+\]\s*/, '').trim())
+    let name = file.replace(/\.cbl$/i, '')
+    name = name.replace(/^\[[^\]]+\]\s*/, '')
+    name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, '')
+    const m = name.match(/^(.*?)\s*\(([^)]+)\)$/)
+    if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1]
+    return decodeHTMLEntity(name.trim())
+}
+
+// "[2015-2016]" / "[2026]" in the filename -> "2015–2016" / "2026", else ""
+export const guideYearsFromPath = (path: string): string => {
+    const file = path.split('/').pop() ?? ''
+    const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/)
+    if (!m) return ''
+    return m[2] ? `${m[1]}–${m[2]}` : m[1]
+}
+
+// Tile subtitle: category + years, e.g. "Events / CBH · 2015–2016".
+// Custom guides (our own repo) show "Własne · 2026" instead.
+export const guideSubtitleFromPath = (path: string): string => {
+    const isCustom = path.startsWith('custom-guides/')
+    const category = isCustom ? 'Własne' : guideCategoryFromPath(path)
+    const years = guideYearsFromPath(path)
+    return [category, years].filter(Boolean).join(' · ')
 }
 
 // Trailing "(CBH)" / "(WEB-CBRO)" / "(LoCG)" / "(MG)" / "(Official)" tag
