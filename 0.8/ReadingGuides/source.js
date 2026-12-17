@@ -15103,22 +15103,35 @@ var _Sources = (() => {
     }
     return hits;
   };
-  var normalize = (s) => s.toLowerCase().replace(/\(\d{4}\)/g, "").replace(/[^a-z0-9]+/g, "");
-  var pickRCOSeries = (hits, series, volume) => {
+  var normalize = (s) => s.toLowerCase().replace(/\(\d{4}[^)]*\)/g, "").replace(/[^a-z0-9]+/g, "");
+  var titleYear = (t) => {
+    const m = t.match(/\((\d{4})(?:-\d{0,4})?\)/);
+    return m ? Number(m[1]) : null;
+  };
+  var pickSeries = (hits, series, volume) => {
     const want = normalize(series);
     if (!want) return null;
+    const wantYear = volume ? Number(volume) : NaN;
     let best = null;
     let bestScore = -1;
     for (const hit of hits) {
       const title = hit.title;
       const norm = normalize(title);
+      const y = titleYear(title);
       let score = -1;
-      if (norm === want) score = 100;
-      else if (norm.startsWith(want)) score = 50;
-      else if (want.startsWith(norm) && norm.length > 3) score = 10;
+      if (norm === want) {
+        score = 100;
+      } else if (norm.startsWith(want)) {
+        const rest = norm.slice(want.length);
+        if (!rest || /^\d/.test(rest)) score = 50;
+        else if (y !== null && !isNaN(wantYear) && Math.abs(y - wantYear) <= 1) score = 50;
+        else continue;
+      } else if (want.startsWith(norm) && norm.length > 3) {
+        score = 10;
+      }
       if (score < 0) continue;
-      const yearMatch = title.match(/\((\d{4})\)/);
-      if (yearMatch && volume && yearMatch[1] === volume) score += 25;
+      if (!isNaN(wantYear) && y !== null && Math.abs(y - wantYear) > 1) continue;
+      if (y !== null && !isNaN(wantYear) && y === wantYear) score += 25;
       if (score > bestScore) {
         bestScore = score;
         best = hit;
@@ -15160,7 +15173,7 @@ var _Sources = (() => {
       return App.createChapter(chapter);
     });
   };
-  var pickRCOChapter = (chapters, number) => {
+  var pickChapter = (chapters, number) => {
     const want = number.trim().toLowerCase();
     if (!want) return null;
     const num = Number(want);
@@ -15197,6 +15210,145 @@ var _Sources = (() => {
       pages
     });
   };
+  var CHF_DOMAIN = "https://comichubfree.com";
+  var CHF_MONTHS = {
+    Jan: 0,
+    Feb: 1,
+    Mar: 2,
+    Apr: 3,
+    May: 4,
+    Jun: 5,
+    Jul: 6,
+    Aug: 7,
+    Sep: 8,
+    Oct: 9,
+    Nov: 10,
+    Dec: 11
+  };
+  var chfClean = (value) => decode((value ?? "").replace(/\s+/g, " ").trim());
+  var chfAbsUrl = (value, base) => {
+    if (!value) return "";
+    const url = chfClean(value);
+    if (!url || url.startsWith("data:")) return "";
+    if (url.startsWith("//")) return "https:" + url;
+    if (/^https?:\/\//i.test(url)) return url;
+    if (url.startsWith("/")) return base + url;
+    return base + "/" + url.replace(/^\/+/, "");
+  };
+  var chfPathFromUrl = (value, base) => {
+    try {
+      return new URL(value.startsWith("http") ? value : base + value).pathname;
+    } catch {
+      return value.replace(base, "").split(/[?#]/)[0];
+    }
+  };
+  var chfImgSrc = ($2, el) => {
+    const $img = $2(el);
+    return $img.attr("data-src") ?? $img.attr("data-original") ?? $img.attr("data-lazy") ?? $img.attr("src") ?? "";
+  };
+  var parseCHFSearch = ($2) => {
+    const hits = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const box of $2("div.cartoon-box").toArray()) {
+      const $box = $2(box);
+      const href = $box.find("a.image").attr("href") ?? $box.find('a[href*="/comic/"]').attr("href") ?? "";
+      if (!href) continue;
+      const path = chfPathFromUrl(chfAbsUrl(href, CHF_DOMAIN), CHF_DOMAIN);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      let title = chfClean($box.find("h3").first().text());
+      if (!title) title = chfClean($box.find("img").first().attr("alt"));
+      if (!title) title = path.split("/").filter(Boolean).pop()?.replace(/-/g, " ") ?? "";
+      hits.push({ id: path, title: decode(title) });
+    }
+    return hits;
+  };
+  var chfParseDate = (value) => {
+    const match = value.match(/(\d{1,2})-([A-Za-z]{3})-(\d{4})/);
+    if (match) {
+      const month = CHF_MONTHS[match[2]];
+      if (month !== void 0) return new Date(Number(match[3]), month, Number(match[1]));
+    }
+    return /* @__PURE__ */ new Date(0);
+  };
+  var chfChapterNumber = (path, title) => {
+    const fromPath = path.match(/(?:issue|chapter|tpb)[-_ ]?(\d+(?:\.\d+)?)/i);
+    if (fromPath) return parseFloat(fromPath[1] ?? "0");
+    const fromTitle = title.match(/(?:issue|chapter|tpb)\s*_?\s*#?\s*(\d+(?:\.\d+)?)/i) ?? title.match(/#\s*(\d+(?:\.\d+)?)/);
+    if (fromTitle) return parseFloat(fromTitle[1] ?? "0");
+    return 0;
+  };
+  var parseCHFChapters = ($2, mangaId) => {
+    const chapters = [];
+    const seen = /* @__PURE__ */ new Set();
+    let sortingIndex = 0;
+    for (const row of $2("tr").toArray()) {
+      const $row = $2(row);
+      const $link = $row.find("a").first();
+      if (!$link.length) continue;
+      const href = $link.attr("href") ?? "";
+      const chapterUrl = chfAbsUrl(href, CHF_DOMAIN);
+      const chapterPath = chfPathFromUrl(chapterUrl, CHF_DOMAIN);
+      if (!chapterPath || seen.has(chapterPath)) continue;
+      seen.add(chapterPath);
+      const title = chfClean($link.text()) || chapterPath.split("/").filter(Boolean).pop()?.replace(/-/g, " ") || "";
+      const dateText = chfClean($row.text());
+      const time = chfParseDate(dateText);
+      const chapNum = chfChapterNumber(chapterPath, title) || chapters.length + 1;
+      chapters.push(App.createChapter({
+        id: chapterPath,
+        name: decode(title),
+        langCode: "\u{1F1EC}\u{1F1E7}",
+        chapNum,
+        time,
+        sortingIndex
+      }));
+      sortingIndex--;
+    }
+    if (chapters.length == 0) {
+      throw new Error(`Couldn't find any chapters for mangaId: ${mangaId}!`);
+    }
+    return chapters.map((chapter) => {
+      chapter.sortingIndex += chapters.length;
+      return chapter;
+    });
+  };
+  var chfIsPageImageCandidate = (tagHtml, url, chapterUrl, base) => {
+    const path = chfPathFromUrl(url, base).toLowerCase();
+    if (!path || !/\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)) return false;
+    if (path.includes("/images/site/") || /(?:^|\/)(?:ajaxloader|favicon|icon|loading|logo|placeholder)[^/]*\.(?:avif|gif|jpe?g|png|svg|webp)$/i.test(path)) {
+      return false;
+    }
+    const chapterPath = chfPathFromUrl(chapterUrl, base).replace(/\/all\/?$/i, "").replace(/\/+$/, "").toLowerCase();
+    const belongsToChapter = chapterPath !== "" && path.startsWith(chapterPath + "/");
+    const numericPagePath = /\/\d+\/\d+\.(?:avif|gif|jpe?g|png|webp)$/i.test(path);
+    const altMatch = tagHtml.match(/\balt\s*=\s*(["'])(.*?)\1/i);
+    const alt = altMatch ? altMatch[2] : "";
+    const itemPropMatch = tagHtml.match(/\bitemprop\s*=\s*(["'])(.*?)\1/i);
+    const itemProp = itemPropMatch ? itemPropMatch[2] : "";
+    const identifiedAsPage = /\bpage\s*#?\s*\d+\b/i.test(alt) && /contenturl/i.test(itemProp);
+    return belongsToChapter && numericPagePath || identifiedAsPage;
+  };
+  var parseCHFChapterDetails = ($2, mangaId, chapterId) => {
+    const chapterUrl = CHF_DOMAIN + chapterId;
+    const pages = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const img of $2("img.chapter_img").toArray()) {
+      const tagHtml = $2.html(img);
+      const src = chfAbsUrl(chfImgSrc($2, img), CHF_DOMAIN);
+      if (!src || seen.has(src) || !chfIsPageImageCandidate(tagHtml, src, chapterUrl, CHF_DOMAIN)) continue;
+      seen.add(src);
+      pages.push(src);
+    }
+    if (pages.length == 0) {
+      throw new Error(`Couldn't find any pages for chapterId: ${chapterId}!`);
+    }
+    return App.createChapterDetails({
+      id: chapterId,
+      mangaId,
+      pages
+    });
+  };
 
   // src/ReadingGuides/ReadingGuides.ts
   var CBL_REPO = "DieselTech/CBL-ReadingLists";
@@ -15212,12 +15364,12 @@ var _Sources = (() => {
     { id: "dc_mro", title: "DC \u2014 Master Reading Order", folder: "DC/Master Reading Order/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.0",
+    version: "1.0.1",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
     authorWebsite: "https://github.com/kamilzogala-png/ultimate-western-comics",
-    description: "Comic reading guides from CBL-ReadingLists \u2014 pick a guide and read its issues in order (via ReadComicsOnline)",
+    description: "Comic reading guides from CBL-ReadingLists \u2014 pick a guide and read its issues in order (via ReadComicsOnline, with ComicHubFree as fallback)",
     contentRating: import_types2.ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -15246,6 +15398,8 @@ var _Sources = (() => {
             };
             if (request.url?.startsWith(RCO_DOMAIN2)) {
               headers["referer"] = `${RCO_DOMAIN2}/`;
+            } else if (request.url?.startsWith(CHF_DOMAIN)) {
+              headers["referer"] = `${CHF_DOMAIN}/`;
             }
             request.headers = headers;
             return request;
@@ -15323,7 +15477,7 @@ var _Sources = (() => {
               App.createTag({ id: "cbl", label: "CBL-ReadingLists" })
             ]
           })],
-          desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline \u2014 if an issue is not available there, opening it shows an error.`
+          desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, with ComicHubFree as a fallback \u2014 if an issue is on neither site, opening it shows an error.`
         })
       });
     }
@@ -15343,10 +15497,16 @@ var _Sources = (() => {
     }
     async getChapterDetails(mangaId, chapterId) {
       const book = bookFromChapterId(chapterId);
-      const rcoMangaId = await this.resolveSeries(book);
-      if (!rcoMangaId) {
-        throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline`);
+      const resolved = await this.resolveSeries(book);
+      if (!resolved) {
+        throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline or ComicHubFree`);
       }
+      if (resolved.provider === "rco") {
+        return this.getChapterDetailsRCO(mangaId, chapterId, book, resolved.id);
+      }
+      return this.getChapterDetailsCHF(mangaId, chapterId, book, resolved.id);
+    }
+    async getChapterDetailsRCO(mangaId, chapterId, book, rcoMangaId) {
       const chaptersRequest = App.createRequest({
         url: `${RCO_DOMAIN2}/comic/${rcoMangaId}`,
         method: "GET"
@@ -15356,7 +15516,7 @@ var _Sources = (() => {
       this.checkChallengePage(chaptersResponse.data);
       const $chapters = load(chaptersResponse.data);
       const rcoChapters = parseRCOChapters($chapters, rcoMangaId);
-      const chapter = pickRCOChapter(rcoChapters, book.number);
+      const chapter = pickChapter(rcoChapters, book.number);
       if (!chapter) {
         throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline (series found, issue missing)`);
       }
@@ -15374,10 +15534,47 @@ var _Sources = (() => {
       }
       return details;
     }
-    // -- RCO series resolution ----------------------------------------------
+    async getChapterDetailsCHF(mangaId, chapterId, book, chfMangaId) {
+      const chaptersRequest = App.createRequest({
+        url: `${CHF_DOMAIN}${chfMangaId}`,
+        method: "GET"
+      });
+      const chaptersResponse = await this.requestManager.schedule(chaptersRequest, 1);
+      this.CloudFlareError(chaptersResponse.status);
+      const $chapters = load(chaptersResponse.data);
+      const chfChapters = parseCHFChapters($chapters, chfMangaId);
+      const chapter = pickChapter(chfChapters, book.number);
+      if (!chapter) {
+        throw new Error(`Issue ${book.series} #${book.number} was not found on ComicHubFree (series found, issue missing)`);
+      }
+      const pagesRequest = App.createRequest({
+        url: `${CHF_DOMAIN}${chapter.id.replace(/\/$/, "")}/all`,
+        method: "GET"
+      });
+      const pagesResponse = await this.requestManager.schedule(pagesRequest, 1);
+      this.CloudFlareError(pagesResponse.status);
+      const $pages = load(pagesResponse.data);
+      const details = parseCHFChapterDetails($pages, mangaId, chapter.id);
+      if (details.pages.length === 0) {
+        throw new Error(`Issue ${book.series} #${book.number} has no pages on ComicHubFree`);
+      }
+      return details;
+    }
+    // -- Series resolution: ReadComicsOnline first, ComicHubFree fallback ---
     async resolveSeries(book) {
       const key = `${book.series}|${book.volume}`;
       if (seriesCache.has(key)) return seriesCache.get(key);
+      const rco = await this.resolveSeriesRCO(book);
+      if (rco) {
+        seriesCache.set(key, { provider: "rco", id: rco });
+        return { provider: "rco", id: rco };
+      }
+      const chf = await this.resolveSeriesCHF(book);
+      const resolved = chf ? { provider: "chf", id: chf } : null;
+      seriesCache.set(key, resolved);
+      return resolved;
+    }
+    async resolveSeriesRCO(book) {
       const request = App.createRequest({
         url: `${RCO_DOMAIN2}/search?query=${encodeURIComponent(book.series)}`,
         method: "GET"
@@ -15386,10 +15583,23 @@ var _Sources = (() => {
       this.CloudFlareError(response.status);
       this.checkChallengePage(response.data);
       const hits = parseRCOSearch(response.data);
-      const best = pickRCOSeries(hits, book.series, book.volume);
-      const resolved = best ? best.id : null;
-      seriesCache.set(key, resolved);
-      return resolved;
+      const best = pickSeries(hits, book.series, book.volume);
+      return best ? best.id : null;
+    }
+    async resolveSeriesCHF(book) {
+      const hits = [];
+      for (const page of [1, 2]) {
+        const request = App.createRequest({
+          url: `${CHF_DOMAIN}/search-comic?key=${encodeURIComponent(book.series)}&page=${page}`,
+          method: "GET"
+        });
+        const response = await this.requestManager.schedule(request, 1);
+        this.CloudFlareError(response.status);
+        const $2 = load(response.data);
+        hits.push(...parseCHFSearch($2));
+      }
+      const best = pickSeries(hits, book.series, book.volume);
+      return best ? best.id : null;
     }
     // -- Homepage sections / view more / search ------------------------------
     async getHomePageSections(sectionCallback) {
