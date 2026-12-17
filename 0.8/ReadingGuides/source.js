@@ -15431,7 +15431,7 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.3",
+    version: "1.0.4",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
@@ -15463,16 +15463,16 @@ var _Sources = (() => {
               ...request.headers ?? {},
               "user-agent": await this.requestManager.getDefaultUserAgent()
             };
-            if (request.url?.startsWith(RCO_DOMAIN2)) {
+            if (request.url?.includes("readcomicsonline.ru")) {
               headers["referer"] = `${RCO_DOMAIN2}/`;
-            } else if (request.url?.startsWith(BC_DOMAIN)) {
+            } else if (request.url?.includes("batcave.biz")) {
               headers["origin"] = BC_DOMAIN;
               headers["referer"] = BC_DOMAIN;
               headers["accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
               headers["accept-language"] = "en-US,en;q=0.5";
               headers["accept-encoding"] = "gzip, deflate, br";
               headers["x-requested-with"] = "com.batcave.android";
-            } else if (request.url?.startsWith(CHF_DOMAIN)) {
+            } else if (request.url?.includes("comichubfree.com")) {
               headers["referer"] = `${CHF_DOMAIN}/`;
             }
             request.headers = headers;
@@ -15573,22 +15573,41 @@ var _Sources = (() => {
     // Providers are tried in order — ReadComicsOnline, BatCave,
     // ComicHubFree — and a provider that has the series but not the issue
     // (or no pages) falls through to the next one instead of failing.
+    // A provider is only accepted when its first page image actually
+    // loads: a site can list pages whose image files are gone
+    // (ComicHubFree's Avengers — 35 pages, all HTTP 404), and those
+    // dead pages must not mask another provider's failure.
     async getChapterDetails(mangaId, chapterId) {
       const book = bookFromChapterId(chapterId);
-      const errors = [];
+      const failures = [];
+      const names = { rco: "ReadComicsOnline", batcave: "BatCave", chf: "ComicHubFree" };
       for (const provider of ["rco", "batcave", "chf"]) {
         try {
           const id = await this.resolveSeriesFor(provider, book);
-          if (!id) continue;
+          if (!id) {
+            failures.push(`${names[provider]}: series not found`);
+            continue;
+          }
           const details = await this.fetchChapterFor(provider, mangaId, chapterId, book, id);
-          if (details.pages.length > 0) return details;
+          if (details.pages.length === 0) {
+            failures.push(`${names[provider]}: issue not found`);
+            continue;
+          }
+          const probe = await this.requestManager.schedule(
+            App.createRequest({ url: details.pages[0].image, method: "GET" }),
+            1
+          );
+          if (probe.status < 200 || probe.status >= 300) {
+            failures.push(`${names[provider]}: first page image HTTP ${probe.status}`);
+            continue;
+          }
+          return details;
         } catch (e) {
-          errors.push(e);
+          const msg = String(e?.message ?? e).replace(/\s+/g, " ");
+          failures.push(`${names[provider]}: ${msg}`);
         }
       }
-      const cfError = errors.find((e) => e.message.includes("CLOUDFLARE BYPASS ERROR"));
-      if (cfError) throw cfError;
-      throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline, BatCave or ComicHubFree`);
+      throw new Error(`${book.series} #${book.number} \u2014 ${failures.join(" | ")}`);
     }
     async fetchChapterFor(provider, mangaId, chapterId, book, providerMangaId) {
       if (provider === "rco") return this.getChapterDetailsRCO(mangaId, chapterId, book, providerMangaId);
