@@ -15159,7 +15159,7 @@ var _Sources = (() => {
       }));
     }
     hotSection.items = hotSection_Array;
-    sectionCallback(hotSection);
+    if (hotSection_Array.length > 0) sectionCallback(hotSection);
     const latestSection_Array = [];
     for (const comic of $2("div.media", "div.list-container > div.row").toArray()) {
       let image = $2("div.media-left > a > img", comic).first().attr("src") ?? "";
@@ -15176,7 +15176,7 @@ var _Sources = (() => {
       }));
     }
     latestSection.items = latestSection_Array;
-    sectionCallback(latestSection);
+    if (latestSection_Array.length > 0) sectionCallback(latestSection);
     const popularSection_Array = [];
     for (const comic of $2("div.media", "div.widget-container > div.panel").toArray()) {
       let image = $2("div.media-left > a > img", comic).first().attr("src") ?? "";
@@ -15191,7 +15191,7 @@ var _Sources = (() => {
       }));
     }
     popularSection.items = popularSection_Array;
-    sectionCallback(popularSection);
+    if (popularSection_Array.length > 0) sectionCallback(popularSection);
   };
   var parseViewMore = ($2) => {
     const comics = [];
@@ -15248,7 +15248,7 @@ var _Sources = (() => {
   // src/ReadComicsOnline/ReadComicsOnline.ts
   var RCO_DOMAIN = "https://readcomicsonline.ru";
   var ReadComicsOnlineInfo = {
-    version: "2.0.6",
+    version: "2.0.8",
     name: "ReadComicsOnline",
     icon: "icon.png",
     author: "Netsky",
@@ -15291,6 +15291,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const $2 = load(response.data);
       return parseMangaDetails($2, mangaId);
     }
@@ -15301,6 +15302,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const $2 = load(response.data);
       return parseChapters($2, mangaId);
     }
@@ -15311,6 +15313,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const $2 = load(response.data);
       return parseChapterDetails($2, mangaId, chapterId);
     }
@@ -15321,6 +15324,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const $2 = load(response.data);
       parseHomeSections($2, sectionCallback);
     }
@@ -15343,6 +15347,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const $2 = load(response.data);
       const manga = parseViewMore($2);
       metadata = !isLastPage($2) ? { page: page + 1 } : void 0;
@@ -15358,6 +15363,7 @@ var _Sources = (() => {
       });
       const response = await this.requestManager.schedule(request, 1);
       this.CloudFlareError(response.status);
+      this.checkChallengePage(response.data);
       const manga = parseSearch(response.data);
       return App.createPagedResults({
         results: manga
@@ -15365,6 +15371,16 @@ var _Sources = (() => {
     }
     CloudFlareError(status) {
       if (status == 503 || status == 403) {
+        throw new Error(`CLOUDFLARE BYPASS ERROR:
+Please go to the homepage of <${_ReadComicsOnline.name}> and press the cloud icon.`);
+      }
+    }
+    // Cloudflare often serves its challenge page with HTTP 200, so the status
+    // check above does not catch it. The challenge page contains none of the
+    // site's content, so without this check the parser silently returns empty
+    // sections / "no chapters" instead of telling the user to press the cloud.
+    checkChallengePage(data2) {
+      if (data2.includes("Just a moment...") || data2.includes("cf-challenge") || data2.includes("challenges.cloudflare.com") || data2.includes("Attention Required") || data2.includes("Checking if the site connection is secure")) {
         throw new Error(`CLOUDFLARE BYPASS ERROR:
 Please go to the homepage of <${_ReadComicsOnline.name}> and press the cloud icon.`);
       }
