@@ -15776,7 +15776,7 @@ var _Sources = (() => {
   // src/ReadComicsOnline/ReadComicsOnline.ts
   var RCO_DOMAIN = "https://readcomicsonline.ru";
   var ReadComicsOnlineInfo = {
-    version: "2.0.4",
+    version: "2.0.5",
     name: "ReadComicsOnline",
     icon: "icon.png",
     author: "Netsky",
@@ -15896,6 +15896,20 @@ var _Sources = (() => {
         throw new Error(`CLOUDFLARE BYPASS ERROR:
 Please go to the homepage of <${_ReadComicsOnline.name}> and press the cloud icon.`);
       }
+    }
+    // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
+    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
+    // Cloudflare bypass was broken on that app version. Same request as the
+    // Async version, minus the awaited user-agent (the app applies its
+    // default UA when the request runs).
+    getCloudflareBypassRequest() {
+      return App.createRequest({
+        url: RCO_DOMAIN,
+        method: "GET",
+        headers: {
+          referer: `${RCO_DOMAIN}/`
+        }
+      });
     }
     async getCloudflareBypassRequestAsync() {
       return App.createRequest({
