@@ -15049,24 +15049,45 @@ var _Sources = (() => {
   }
 
   // src/ReadComicsOnline/ReadComicsOnlineParser.ts
+  var absImage = (src) => {
+    const s = (src || "").trim();
+    if (!s) return "";
+    if (s.startsWith("//")) return "https:" + s;
+    if (s.startsWith("/")) return "https://readcomicsonline.ru" + s;
+    return s;
+  };
+  var comicIdFromHref = (href) => {
+    if (!href) return "";
+    const clean = href.split("?")[0].split("#")[0];
+    const parts = clean.split("/").filter(Boolean);
+    const idx = parts.indexOf("comic");
+    if (idx >= 0 && parts[idx + 1]) return parts[idx + 1];
+    return parts[parts.length - 1] ?? "";
+  };
   var parseMangaDetails = ($2, mangaId) => {
-    const titles = [];
-    titles.push(decode($2("h2.listmanga-header").first().text().trim()));
-    let image = $2("img", "div.boxed").attr("src") ?? "";
-    if (image.startsWith("/")) image = "https:" + image;
-    const author = $2("dd", $2("dt:contains(Type)").parent()).text().trim() ?? "";
-    const description = decode($2("p", "div.manga.well").text().trim() ?? "");
-    const arrayTags = [];
-    for (const tag of $2("a", "dd.tag-links").toArray()) {
-      const label = $2(tag).text().trim();
-      const id = $2(tag).attr("href")?.split("/").pop() ?? "";
-      if (!id || !label) continue;
-      arrayTags.push({ id, label });
-    }
+    const title = $2("h1").first().text().trim() || $2("title").text().replace(/ — Read Comics Online.*$/, "").trim();
+    const titles = title ? [decode(title)] : [];
+    const image = absImage($2('img[src*="cover_250x350"]').first().attr("src") ?? "");
+    let genresText = "";
+    $2("*").each((_, e) => {
+      const t = $2(e).text().trim();
+      if (t.startsWith("Genres:") && t.length > 7 && t.length < 120 && (!genresText || t.length < genresText.length)) genresText = t;
+    });
+    const genreLabels = genresText.replace(/^Genres:\s*/, "").split(",").map((s) => s.trim()).filter(Boolean);
+    const arrayTags = genreLabels.map((label) => ({
+      id: label.toLowerCase().replace(/\s+/g, "-"),
+      label
+    }));
     const tagSections = [App.createTagSection({ id: "0", label: "genres", tags: arrayTags.map((x) => App.createTag(x)) })];
-    const rawStatus = $2("span.label").text().trim() ?? "";
+    const author = genreLabels.join(", ");
+    const synopsisLabel = $2("h3").filter((_, e) => $2(e).text().trim() === "Synopsis").first();
+    let descEl = synopsisLabel.parent().next();
+    if (!descEl.text().trim()) descEl = synopsisLabel.next();
+    const description = decode(descEl.text().trim() ?? "");
     let status = "Ongoing";
-    if (rawStatus.toUpperCase().includes("COMPLETED")) status = "Completed";
+    $2("span.rounded-full").each((_, e) => {
+      if ($2(e).text().trim().toUpperCase().includes("COMPLETED")) status = "Completed";
+    });
     return App.createSourceManga({
       id: mangaId,
       mangaInfo: App.createMangaInfo({
@@ -15083,13 +15104,17 @@ var _Sources = (() => {
   var parseChapters = ($2, mangaId) => {
     const chapters = [];
     let sortingIndex = 0;
-    for (const chapter of $2("li", "ul.chapters").toArray()) {
-      const title = $2("h5.chapter-title-rtl", chapter).text().trim() ?? "";
-      const chapterId = $2("a", chapter).attr("href")?.split("/").pop()?.split("?").shift() ?? "";
-      if (!chapterId) continue;
-      const chapNum = Number(chapterId);
-      const date = new Date($2("div.date-chapter-title-rtl", chapter).last().text().trim());
+    const heading = $2("h2.rc-heading").filter((_, e) => $2(e).text().trim() === "Chapters").first();
+    const list = heading.length ? heading.next() : $2("div.divide-y").first();
+    for (const chapter of $2("a", list).toArray()) {
+      const href = $2(chapter).attr("href") ?? "";
+      const chapterId = href.split("?")[0].split("#")[0].split("/").filter(Boolean).pop() ?? "";
+      const fullText = $2(chapter).text().trim().replace(/\s+/g, " ");
+      const dateMatch = fullText.match(/(\d{1,2} \w{3} \d{4})\s*$/);
+      const date = dateMatch ? new Date(dateMatch[1]) : /* @__PURE__ */ new Date();
+      const title = dateMatch ? fullText.slice(0, dateMatch.index).trim() : fullText;
       if (!chapterId || !title) continue;
+      const chapNum = Number(chapterId);
       chapters.push({
         id: chapterId,
         name: decode(title),
@@ -15112,10 +15137,15 @@ var _Sources = (() => {
   };
   var parseChapterDetails = ($2, mangaId, chapterId) => {
     const pages = [];
-    for (const images of $2("img", "div#all").toArray()) {
-      let image = $2(images).attr("data-src")?.trim();
-      if (image.startsWith("/")) image = "https:" + image;
-      pages.push(image);
+    for (const image of $2('img[src*="/chapters/"]').toArray()) {
+      const src = ($2(image).attr("data-src") || $2(image).attr("src") || "").trim();
+      if (src) pages.push(absImage(src));
+    }
+    if (pages.length == 0) {
+      for (const image of $2("img", "div#all").toArray()) {
+        const src = ($2(image).attr("data-src") || $2(image).attr("src") || "").trim();
+        if (src) pages.push(absImage(src));
+      }
     }
     const chapterDetails = App.createChapterDetails({
       id: chapterId,
@@ -15144,12 +15174,14 @@ var _Sources = (() => {
       type: import_types2.HomeSectionType.singleRowNormal
     });
     const hotSection_Array = [];
-    for (const comic of $2("li.schedule-item", "div.carousel").toArray()) {
-      let image = $2("div.schedule-avatar > a > img", comic).first().attr("src") ?? "";
-      if (image.startsWith("/")) image = "https:" + image;
-      const title = $2("div.schedule-name", comic).first().text().trim() ?? "";
-      const id = $2("div.schedule-name > a", comic).attr("href")?.split("/").pop() ?? "";
-      const subtitle = $2("div.schedule-date", comic).first().text().trim() ?? "";
+    for (const item of $2("a.hot-item").toArray()) {
+      const id = comicIdFromHref($2(item).attr("href"));
+      const img = $2(item).find("img").first();
+      const image = absImage(img.attr("src") ?? "");
+      const text3 = $2(item).text().trim().replace(/\s+/g, " ");
+      const title = (img.attr("alt") ?? "").trim() || text3.replace(/#\S+.*$/, "").replace(/Hot\s*$/, "").trim();
+      const chapMatch = text3.match(/#[^\s]+/);
+      const subtitle = chapMatch ? chapMatch[0] : "";
       if (!id || !title) continue;
       hotSection_Array.push(App.createPartialSourceManga({
         mangaId: id,
@@ -15161,12 +15193,20 @@ var _Sources = (() => {
     hotSection.items = hotSection_Array;
     if (hotSection_Array.length > 0) sectionCallback(hotSection);
     const latestSection_Array = [];
-    for (const comic of $2("div.media", "div.list-container > div.row").toArray()) {
-      let image = $2("div.media-left > a > img", comic).first().attr("src") ?? "";
-      if (image.startsWith("/")) image = "https:" + image;
-      const title = $2("h5.media-heading > a > strong", comic).first().text().trim() ?? "";
-      const id = $2("h5.media-heading > a", comic).attr("href")?.split("/").pop() ?? "";
-      const subtitle = $2("div.media-body > div > a", comic).first().text().trim() ?? "";
+    for (const item of $2(".release-card").toArray()) {
+      let id = "";
+      $2(item).find('a[href*="/comic/"]').each((_, a) => {
+        if (!id) id = comicIdFromHref($2(a).attr("href"));
+      });
+      const image = absImage($2(item).find("img").first().attr("src") ?? "");
+      const title = $2(item).find("a.line-clamp-2").first().text().trim() || ($2(item).find("img").first().attr("alt") ?? "").trim();
+      let subtitle = "";
+      $2(item).find("a").each((_, a) => {
+        const h = $2(a).attr("href") ?? "";
+        const parts = h.split("?")[0].split("#")[0].split("/").filter(Boolean);
+        const ci = parts.indexOf("comic");
+        if (ci >= 0 && parts.length > ci + 2) subtitle = $2(a).text().trim().replace(/\s+/g, " ");
+      });
       if (!id || !title) continue;
       latestSection_Array.push(App.createPartialSourceManga({
         mangaId: id,
@@ -15178,17 +15218,21 @@ var _Sources = (() => {
     latestSection.items = latestSection_Array;
     if (latestSection_Array.length > 0) sectionCallback(latestSection);
     const popularSection_Array = [];
-    for (const comic of $2("div.media", "div.widget-container > div.panel").toArray()) {
-      let image = $2("div.media-left > a > img", comic).first().attr("src") ?? "";
-      if (image.startsWith("/")) image = "https:" + image;
-      const title = $2("h5.media-heading > a > strong", comic).first().text().trim() ?? "";
-      const id = $2("h5.media-heading > a", comic).attr("href")?.split("/").pop() ?? "";
-      if (!id || !title) continue;
-      popularSection_Array.push(App.createPartialSourceManga({
-        mangaId: id,
-        image,
-        title: decode(title)
-      }));
+    const mvPanel = $2("div.overflow-hidden.rounded-xl.border.border-ink-600").filter((_, e) => $2(e).text().includes("Most Viewed")).first();
+    if (mvPanel.length) {
+      for (const item of $2('a[href*="/comic/"]', mvPanel).toArray()) {
+        const id = comicIdFromHref($2(item).attr("href"));
+        const spans = $2(item).find("span");
+        const title = spans.first().text().trim();
+        const subtitle = spans.length > 1 ? spans.last().text().trim() : "";
+        if (!id || !title) continue;
+        popularSection_Array.push(App.createPartialSourceManga({
+          mangaId: id,
+          image: "",
+          title: decode(title),
+          subtitle
+        }));
+      }
     }
     popularSection.items = popularSection_Array;
     if (popularSection_Array.length > 0) sectionCallback(popularSection);
@@ -15196,12 +15240,19 @@ var _Sources = (() => {
   var parseViewMore = ($2) => {
     const comics = [];
     const collectedIds = [];
-    for (const item of $2("div.media").toArray()) {
-      let image = $2("div.media-left > a > img", item).first().attr("src") ?? "";
-      if (image.startsWith("/")) image = "https:" + image;
-      const title = $2("h5.media-heading > a > strong", item).first().text().trim() ?? "";
-      const id = $2("h5.media-heading > a", item).attr("href")?.split("/").pop() ?? "";
-      const subtitle = $2("div.media-body > div > a", item).first().text().trim() ?? "";
+    for (const item of $2("div.group.overflow-hidden").toArray()) {
+      const titleLink = $2(item).find("a.line-clamp-2").first();
+      if (!titleLink.length) continue;
+      const id = comicIdFromHref(titleLink.attr("href"));
+      const image = absImage($2(item).find("img").first().attr("src") ?? "");
+      const title = titleLink.text().trim();
+      let subtitle = "";
+      $2(item).find("a").each((_, a) => {
+        const h = $2(a).attr("href") ?? "";
+        const parts = h.split("?")[0].split("#")[0].split("/").filter(Boolean);
+        const ci = parts.indexOf("comic");
+        if (ci >= 0 && parts.length > ci + 2) subtitle = $2(a).text().trim();
+      });
       if (!id || !title || collectedIds.includes(id)) continue;
       comics.push(App.createPartialSourceManga({
         mangaId: id,
@@ -15232,23 +15283,22 @@ var _Sources = (() => {
     return comics;
   };
   var isLastPage = ($2) => {
-    let isLast = false;
     const pages = [];
-    for (const page of $2("li", "ul.pagination").toArray()) {
-      const p = Number($2(page).text().trim());
-      if (isNaN(p)) continue;
-      pages.push(p);
+    for (const page of $2('a[href*="page="]').toArray()) {
+      const m = ($2(page).attr("href") ?? "").match(/[?&]page=(\d+)/);
+      if (m) pages.push(Number(m[1]));
     }
+    if (pages.length === 0) return true;
     const lastPage = Math.max(...pages);
-    const currentPage = Number($2("li.active").text().trim());
-    if (currentPage >= lastPage) isLast = true;
-    return isLast;
+    const currentPage = Number($2('[aria-current="page"]').first().text().trim());
+    if (!isNaN(currentPage) && currentPage > 0) return currentPage >= lastPage;
+    return $2("a").filter((_, e) => $2(e).text().trim().toLowerCase().startsWith("next")).length === 0;
   };
 
   // src/ReadComicsOnline/ReadComicsOnline.ts
   var RCO_DOMAIN = "https://readcomicsonline.ru";
   var ReadComicsOnlineInfo = {
-    version: "2.0.8",
+    version: "2.0.9",
     name: "ReadComicsOnline",
     icon: "icon.png",
     author: "Netsky",
