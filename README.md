@@ -13,13 +13,14 @@ One Paperback **0.8** extension repo with all free western-comics sources in one
 
 | Source | Version | Site | Status |
 |---|---|---|---|
-| BatCave | 0.0.10 | batcave.biz | Works (no Cloudflare bypass needed) |
-| ReadComicsOnline | 2.0.4 | readcomicsonline.ru | **Requires Cloudflare bypass** (cloud button in the app) |
-| NewComic | 1.0.0 | newcomic.info | Browse & search work; **download-only — no online reader** (see below) |
-| ReadAllComics | 1.1 | readallcomics.com | Works |
-| ComixTo | 1.9.36 | comix.li | Works |
-| ComicHubFree | 1.0.0 | comichubfree.com | New, written for this repo — site is behind Cloudflare, bypass implemented |
-| ReadComicOnline | 1.0.0 | readcomiconline.li | New, written for this repo — includes obfuscated image-URL decoding |
+| BatCave | 0.0.13 | batcave.biz | Works (no Cloudflare bypass needed) |
+| ReadComicsOnline | 2.0.9 | readcomicsonline.ru | **Requires Cloudflare bypass** (cloud button in the app) |
+| NewComic | 1.0.2 | newcomic.info | Browse & search work; **download-only — no online reader** (see below) |
+| ComixTo | 1.9.38 | comix.li | Works |
+| ComicHubFree | 1.0.2 | comichubfree.com | New, written for this repo — site is behind Cloudflare, bypass implemented |
+| ReadingGuides | 1.0.0 | CBL-ReadingLists (GitHub) + readcomicsonline.ru | New, written for this repo — reading guides (1700+ lists in .cbl format) fetched live from GitHub; issues are read via ReadComicsOnline, so it needs the Cloudflare bypass too (cloud button on the Guides tab) |
+
+Removed 2026-12-17: **ReadAllComics** (readallcomics.com — domain parked, site inactive since 2024) and **ReadComicOnline** (readcomiconline.li — domain dead, no longer resolves). Both pointed at dead sites, so their Discover/Search could never work.
 
 ### NewComic (newcomic.info) — important limitation
 
@@ -86,4 +87,4 @@ own discretion.
 
 ## Patches vs upstream
 
-- 2026-12-17: all 7 sources implement the deprecated sync `getCloudflareBypassRequest()` in addition to `getCloudflareBypassRequestAsync()`. Paperback 0.8.11 calls the sync name; 0.8.7-built sources only shipped the Async variant, so the Cloudflare bypass (and with it Discover/Search on Cloudflare-protected sites) was broken on that app version. Patch versions bumped: BatCave 0.0.11, ReadAllComics 1.1.1, ReadComicsOnline 2.0.5, ComixTo 1.9.37, ComicHubFree / ReadComicOnline / NewComic 1.0.1.
+- 2026-12-17: the sync `getCloudflareBypassRequest()` patch (BatCave 0.0.11 etc.) was REMOVED again the same day: with the sync method present the app used its request (no user-agent) for the cloud-button webview, which came up blank, while Kakarot's async-only BatCave shows the challenge and works. Async-only matches upstream (Netsky/Kakarot). Versions bumped: BatCave 0.0.12, ReadAllComics 1.1.2, ReadComicsOnline 2.0.6, ComixTo 1.9.38, ComicHubFree / ReadComicOnline / NewComic 1.0.2. Also pinned deps to Kakarot's versions (cheerio 1.0.0, htmlparser2 9.1.0) — newer cheerio/htmlparser2 bundle entities code that calls decodeBase64() at load time, which Paperback's JavaScriptCore cannot run (no atob/Buffer), so the whole bundle failed to load.
