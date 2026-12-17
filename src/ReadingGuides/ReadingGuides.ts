@@ -49,9 +49,10 @@ import {
 // New Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at
 // all; New Avengers and Secret Wars are on ComicHubFree, but the image
 // files for the whole Avengers series are dead there, so BatCave is tried
-// before ComicHubFree). The ReadComicsOnline part needs the bypass —
-// press the cloud icon on the Guides tab once; BatCave needs its own
-// bypass — press the cloud icon on the BatCave tab once.
+// before ComicHubFree). The bypass lives on the Guides tab: its cloud
+// button opens readcomicsonline.ru by default, and batcave.biz after a
+// BatCave request was challenged (the BatCave tab's cloud pass does NOT
+// help this source — the bypass cookie is per-source).
 //
 // NOTE: Paperback sources are isolated — one source cannot hand a comic to
 // another source. This source therefore resolves and fetches the pages
@@ -81,7 +82,7 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.4',
+    version: '1.0.5',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
@@ -254,8 +255,12 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                 if (!id) { failures.push(`${names[provider]}: series not found`); continue }
                 const details = await this.fetchChapterFor(provider, mangaId, chapterId, book, id)
                 if (details.pages.length === 0) { failures.push(`${names[provider]}: issue not found`); continue }
+                // ChapterDetails.pages is string[] (plain image URLs),
+                // not objects — pages[0] IS the URL.
+                const firstPage = details.pages[0]
+                if (!firstPage) { failures.push(`${names[provider]}: first page has no image URL`); continue }
                 const probe = await this.requestManager.schedule(
-                    App.createRequest({ url: details.pages[0].image, method: 'GET' }), 1)
+                    App.createRequest({ url: firstPage, method: 'GET' }), 1)
                 if (probe.status < 200 || probe.status >= 300) {
                     failures.push(`${names[provider]}: first page image HTTP ${probe.status}`)
                     continue
@@ -484,22 +489,33 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         })
     }
 
+    // Which domain the Guides tab's cloud button should bypass.
+    // The BatCave tab's cloud pass does NOT help this source — the
+    // bypass cookie is per-source, proven 17 Dec: Kamil tapped the
+    // cloud on the BatCave tab and Guides' BatCave requests still got
+    // the challenge. So when a BatCave request is challenged, the next
+    // cloud tap on the Guides tab opens batcave.biz instead.
+    cloudflareTarget: 'rco' | 'batcave' = 'rco'
+
     // -- Cloudflare (readcomicsonline.ru) ------------------------------------
 
     CloudFlareError(status: number): void {
         if (status == 503 || status == 403) {
+            this.cloudflareTarget = 'rco'
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadingGuides.name}> and press the cloud icon.`)
         }
     }
 
     // BatCave's challenge detection, mirrored from the BatCave source: the
-    // challenge page can come back as HTTP 200. Its bypass is separate —
-    // the cloud button on the BatCave tab, not on the Guides tab.
+    // challenge page can come back as HTTP 200. Its bypass lives on the
+    // Guides tab (cloudflareTarget), NOT on the BatCave tab — the
+    // BatCave tab's cookie does not reach this source.
     checkBatCaveGuard(response: Response): void {
         const body = response.data as string ?? ''
         const isChallengePage = body.includes('powNonce') && body.includes('"/_v"')
         if (response.headers?.location?.includes('/_c?') || response.status === 403 || response.status === 503 || isChallengePage) {
-            throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of BatCave and press the cloud icon.`)
+            this.cloudflareTarget = 'batcave'
+            throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadingGuides.name}> and press the cloud icon.`)
         }
     }
 
@@ -513,11 +529,27 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
             data.includes('Attention Required') ||
             data.includes('Checking if the site connection is secure')
         ) {
+            this.cloudflareTarget = 'rco'
             throw new Error(`CLOUDFLARE BYPASS ERROR:\nPlease go to the homepage of <${ReadingGuides.name}> and press the cloud icon.`)
         }
     }
 
     async getCloudflareBypassRequestAsync(): Promise<Request> {
+        if (this.cloudflareTarget === 'batcave') {
+            return App.createRequest({
+                url: BC_DOMAIN,
+                method: 'GET',
+                headers: {
+                    'origin': BC_DOMAIN,
+                    'referer': BC_DOMAIN,
+                    'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                    'accept-language': 'en-US,en;q=0.5',
+                    'accept-encoding': 'gzip, deflate, br',
+                    'x-requested-with': 'com.batcave.android',
+                    'user-agent': await this.requestManager.getDefaultUserAgent()
+                }
+            })
+        }
         return App.createRequest({
             url: RCO_DOMAIN,
             method: 'GET',
