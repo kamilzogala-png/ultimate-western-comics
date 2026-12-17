@@ -57,30 +57,67 @@ export const parseCBL = (xml: string): CBLBook[] => {
 // -> "Secret Wars (Simplified)"
 // "Marvel/Events/Official/[Marvel] (2006-02) Civil War (Official).cbl"
 // -> "Civil War"
-// The leading [Publisher] tag, a leading [year] / [year-year] tag (or the
-// Official folder's leading (year-month) / (year) date in parens) and the
-// trailing (SOURCE) tag are all stripped — the title must not start with
-// a date. The trailing paren group is only stripped when it is not a
-// year, so a title like "Armageddon 2001 (2015)" keeps its year.
+// "Marvel/Master Reading Order/.../[Marvel] 2021-2024 Part 1.3 Reckoning War (MG).cbl"
+// -> "Reckoning War"
+// The CBL filenames carry the date in many shapes, so the cleanup strips
+// them all: every leading [Publisher] / [year] / [era] tag (comic titles
+// never start with a bracket), a leading (year) / (year-month) /
+// (year-year) date, trailing (SOURCE) tags, and a trailing [year] /
+// [year-year] date. The trailing (SOURCE) strip only removes KNOWN
+// source tags — a blind loop also ate real qualifiers like "(Simplified)"
+// in "Secret Wars (Simplified)", so "(Rebirth)", "(New 52)" and "(2015)"
+// stay too. A bare leading year or year range is only stripped when
+// real words (or a bare number, like the event "52") follow, so a title
+// that IS a year ("2099", "4001 A.D.") is kept whole. The Marvel Guides
+// part label ("Part 1.3 ...") goes as well. Sequence numbers ("00 -
+// Complete 616 Chronology", "001 The High Republic") are NOT dates —
+// they are the reading order, so they stay.
+const SOURCE_TAGS = new Set([
+    'WEB-CBRO', 'WEB-LOCG', 'MG', 'LoCG', 'LOCG', 'UXRO', 'Official',
+    'CBRO', 'CBT', 'CBH', 'HTLC',
+    'Marvel Comics', 'DC Comics', 'Image Comics', 'Archie', 'Marvel',
+    'DC', 'Image', 'IDW', 'Valiant', 'Vertigo', 'Comic Book Herald'
+])
+
 export const guideTitleFromPath = (path: string): string => {
     const file = path.split('/').pop() ?? path
     let name = file.replace(/\.cbl$/i, '')
-    name = name.replace(/^\[[^\]]+\]\s*/, '')
-    name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, '')
-    name = name.replace(/^\(\d{4}(?:-\d{2})?\)\s*/, '')
-    const m = name.match(/^(.*?)\s*\(([^)]+)\)$/)
-    if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1]
+    for (;;) {
+        const m = name.match(/^\[[^\]]+\]\s*(.+)$/)
+        if (!m) break
+        name = m[1]
+    }
+    name = name.replace(/^\(\d{4}(?:-\d{2}|-\d{4})?\)\s*/, '')
+    for (;;) {
+        const m = name.match(/^(.*?)\s*\(([^)]+)\)$/)
+        if (!m || !SOURCE_TAGS.has(m[2])) break
+        name = m[1]
+    }
+    for (;;) {
+        const m = name.match(/^(.*?)\s*\[\d{4}(?:-(?:\d{4}|Present|Now))?\]$/i)
+        if (!m) break
+        name = m[1]
+    }
+    const y = name.match(/^(\d{4}(?:-\d{4})?)\s*(?:-\s*)?(.+)$/)
+    if (y && !y[2].startsWith(':') && (y[2].includes(' ') || /^\d+$/.test(y[2]))) name = y[2]
+    name = name.replace(/^Part\s+[\d.]+\s+(.+)$/i, '$1')
     return decodeHTMLEntity(name.trim())
 }
 
-// "[2015-2016]" / "[2026]" in the filename, or the Official folder's
-// leading "(2006-02)" / "(2013)" date -> "2015–2016" / "2026" / "2006", else ""
+// "[2015-2016]" / "[2026]" / "[1992-Present]" in the filename, or the
+// Official folder's leading "(2006-02)" / "(2013)" / "(1984-2010)" date,
+// or a bare leading "2018-2021" / "1971" -> "2015–2016" / "2026" /
+// "1992–Present" / "2006" / "1984–2010" / "2018–2021" / "1971", else ""
 export const guideYearsFromPath = (path: string): string => {
     const file = path.split('/').pop() ?? ''
-    const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/)
+    const m = file.match(/\[(\d{4})(?:-(\d{4}|Present|Now))?\]/i)
     if (m) return m[2] ? `${m[1]}–${m[2]}` : m[1]
-    const p = file.match(/\(\s*(\d{4})(?:-\d{2})?\s*\)/)
-    return p ? p[1] : ''
+    const p = file.match(/\(\s*(\d{4})(?:-(\d{2}|\d{4}))?\s*\)/)
+    if (p) return p[2] && p[2].length === 4 ? `${p[1]}–${p[2]}` : p[1]
+    const rest = file.replace(/^\[[^\]]+\]\s*/, '')
+    const b = rest.match(/^(\d{4})(?:-(\d{4}))?/)
+    if (b) return b[2] ? `${b[1]}–${b[2]}` : b[1]
+    return ''
 }
 
 // Tile subtitle: category + years, e.g. "Events / CBH · 2015–2016".
