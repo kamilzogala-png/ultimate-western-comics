@@ -83,3 +83,7 @@ were written for this repo and are GPL-3.0-or-later.
 These sources point at unofficial free-comics sites. The legal way to read
 Marvel/DC comics is a paid subscription (e.g. Marvel Unlimited). Use at your
 own discretion.
+
+## Patches vs upstream
+
+- 2026-12-17: all 7 sources implement the deprecated sync `getCloudflareBypassRequest()` in addition to `getCloudflareBypassRequestAsync()`. Paperback 0.8.11 calls the sync name; 0.8.7-built sources only shipped the Async variant, so the Cloudflare bypass (and with it Discover/Search on Cloudflare-protected sites) was broken on that app version. Patch versions bumped: BatCave 0.0.11, ReadAllComics 1.1.1, ReadComicsOnline 2.0.5, ComixTo 1.9.37, ComicHubFree / ReadComicOnline / NewComic 1.0.1.
