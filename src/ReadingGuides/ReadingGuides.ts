@@ -82,7 +82,7 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.5',
+    version: '1.0.6',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',

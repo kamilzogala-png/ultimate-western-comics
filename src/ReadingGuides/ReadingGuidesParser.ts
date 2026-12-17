@@ -136,15 +136,22 @@ const titleYear = (t: string): number | null => {
 // Hickman Avengers run "(2013)" while CBL says volume 2012), so a 1-year
 // tolerance is allowed, but a different run (Avengers 2016 for volume
 // 2012) must never win.
+// Sites often drop the leading article ("The Infinity Gauntlet" on CBL
+// vs "Infinity Gauntlet (2015)" on ComicHubFree), so the article is
+// stripped from both sides before comparing.
+const stripArticle = (s: string): string => s.replace(/^(the|a|an)\s+/i, '')
+
 export const pickSeries = (hits: SeriesHit[], series: string, volume: string): SeriesHit | null => {
-    const want = normalize(series)
+    // Strip the article BEFORE normalize: normalize removes all spaces,
+    // so afterwards "the" can no longer be told apart from the title.
+    const want = normalize(stripArticle(series))
     if (!want) return null
     const wantYear = volume ? Number(volume) : NaN
     let best: SeriesHit | null = null
     let bestScore = -1
     for (const hit of hits) {
         const title = hit.title
-        const norm = normalize(title)
+        const norm = normalize(stripArticle(title))
         const y = titleYear(title)
         let score = -1
         if (norm === want) {
