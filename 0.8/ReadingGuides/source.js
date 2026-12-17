@@ -15075,6 +15075,7 @@ var _Sources = (() => {
     let name = file.replace(/\.cbl$/i, "");
     name = name.replace(/^\[[^\]]+\]\s*/, "");
     name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, "");
+    name = name.replace(/^\(\d{4}(?:-\d{2})?\)\s*/, "");
     const m = name.match(/^(.*?)\s*\(([^)]+)\)$/);
     if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1];
     return decode(name.trim());
@@ -15082,12 +15083,13 @@ var _Sources = (() => {
   var guideYearsFromPath = (path) => {
     const file = path.split("/").pop() ?? "";
     const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/);
-    if (!m) return "";
-    return m[2] ? `${m[1]}\u2013${m[2]}` : m[1];
+    if (m) return m[2] ? `${m[1]}\u2013${m[2]}` : m[1];
+    const p = file.match(/\(\s*(\d{4})(?:-\d{2})?\s*\)/);
+    return p ? p[1] : "";
   };
   var guideSubtitleFromPath = (path) => {
     const isCustom = path.startsWith("custom-guides/");
-    const category = isCustom ? "W\u0142asne" : guideCategoryFromPath(path);
+    const category = isCustom ? "Nowe" : guideCategoryFromPath(path);
     const years = guideYearsFromPath(path);
     return [category, years].filter(Boolean).join(" \xB7 ");
   };
@@ -15441,7 +15443,7 @@ var _Sources = (() => {
   var SECTION_PAGE_SIZE = 20;
   var VIEW_MORE_PAGE_SIZE = 50;
   var SECTIONS = [
-    { id: "custom", title: "W\u0142asne", folder: "custom-guides/" },
+    { id: "custom", title: "Nowe", folder: "custom-guides/" },
     { id: "marvel_events", title: "Marvel \u2014 Events", folder: "Marvel/Events/" },
     { id: "dc_events", title: "DC \u2014 Events", folder: "DC/Events/" },
     { id: "marvel_mro", title: "Marvel \u2014 Master Reading Order", folder: "Marvel/Master Reading Order/" },
@@ -15454,7 +15456,7 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.7",
+    version: "1.0.8",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
@@ -15585,7 +15587,7 @@ var _Sources = (() => {
       const category = guideCategoryFromPath(path);
       const publisher = path.split("/")[0];
       const isCustom = path.startsWith(CUSTOM_FOLDER);
-      const sourceLabel = isCustom ? "W\u0142asne" : "CBL-ReadingLists";
+      const sourceLabel = isCustom ? "Nowe" : "CBL-ReadingLists";
       return App.createSourceManga({
         id: mangaId,
         mangaInfo: App.createMangaInfo({
