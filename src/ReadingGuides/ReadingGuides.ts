@@ -81,7 +81,7 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.3',
+    version: '1.0.4',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
@@ -120,9 +120,9 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                     ...(request.headers ?? {}),
                     'user-agent': await this.requestManager.getDefaultUserAgent()
                 }
-                if (request.url?.startsWith(RCO_DOMAIN)) {
+                if (request.url?.includes('readcomicsonline.ru')) {
                     headers['referer'] = `${RCO_DOMAIN}/`
-                } else if (request.url?.startsWith(BC_DOMAIN)) {
+                } else if (request.url?.includes('batcave.biz')) {
                     // Same headers as the BatCave source (proven in the app)
                     headers['origin'] = BC_DOMAIN
                     headers['referer'] = BC_DOMAIN
@@ -130,7 +130,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                     headers['accept-language'] = 'en-US,en;q=0.5'
                     headers['accept-encoding'] = 'gzip, deflate, br'
                     headers['x-requested-with'] = 'com.batcave.android'
-                } else if (request.url?.startsWith(CHF_DOMAIN)) {
+                } else if (request.url?.includes('comichubfree.com')) {
                     headers['referer'] = `${CHF_DOMAIN}/`
                 }
                 request.headers = headers
@@ -240,24 +240,33 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
     // Providers are tried in order — ReadComicsOnline, BatCave,
     // ComicHubFree — and a provider that has the series but not the issue
     // (or no pages) falls through to the next one instead of failing.
+    // A provider is only accepted when its first page image actually
+    // loads: a site can list pages whose image files are gone
+    // (ComicHubFree's Avengers — 35 pages, all HTTP 404), and those
+    // dead pages must not mask another provider's failure.
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
         const book = bookFromChapterId(chapterId)
-        const errors: Error[] = []
+        const failures: string[] = []
+        const names: Record<string, string> = { rco: 'ReadComicsOnline', batcave: 'BatCave', chf: 'ComicHubFree' }
         for (const provider of ['rco', 'batcave', 'chf'] as const) {
             try {
                 const id = await this.resolveSeriesFor(provider, book)
-                if (!id) continue
+                if (!id) { failures.push(`${names[provider]}: series not found`); continue }
                 const details = await this.fetchChapterFor(provider, mangaId, chapterId, book, id)
-                if (details.pages.length > 0) return details
+                if (details.pages.length === 0) { failures.push(`${names[provider]}: issue not found`); continue }
+                const probe = await this.requestManager.schedule(
+                    App.createRequest({ url: details.pages[0].image, method: 'GET' }), 1)
+                if (probe.status < 200 || probe.status >= 300) {
+                    failures.push(`${names[provider]}: first page image HTTP ${probe.status}`)
+                    continue
+                }
+                return details
             } catch (e) {
-                errors.push(e as Error)
+                const msg = String((e as Error)?.message ?? e).replace(/\s+/g, ' ')
+                failures.push(`${names[provider]}: ${msg}`)
             }
         }
-        // If any provider asked for a Cloudflare bypass, surface that —
-        // it tells the user what to do (tap the cloud on that tab).
-        const cfError = errors.find(e => e.message.includes('CLOUDFLARE BYPASS ERROR'))
-        if (cfError) throw cfError
-        throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline, BatCave or ComicHubFree`)
+        throw new Error(`${book.series} #${book.number} — ${failures.join(' | ')}`)
     }
 
     async fetchChapterFor(provider: 'rco' | 'batcave' | 'chf', mangaId: string, chapterId: string, book: CBLBook, providerMangaId: string): Promise<ChapterDetails> {
