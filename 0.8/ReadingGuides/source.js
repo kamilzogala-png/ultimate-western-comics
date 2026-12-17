@@ -15072,8 +15072,24 @@ var _Sources = (() => {
   };
   var guideTitleFromPath = (path) => {
     const file = path.split("/").pop() ?? path;
-    const noExt = file.replace(/\.cbl$/i, "");
-    return decode(noExt.replace(/^\[[^\]]+\]\s*/, "").trim());
+    let name = file.replace(/\.cbl$/i, "");
+    name = name.replace(/^\[[^\]]+\]\s*/, "");
+    name = name.replace(/^\[\d{4}(?:-\d{4})?\]\s*/, "");
+    const m = name.match(/^(.*?)\s*\(([^)]+)\)$/);
+    if (m && !/^\d{4}(?:-\d{0,4})?$/.test(m[2])) name = m[1];
+    return decode(name.trim());
+  };
+  var guideYearsFromPath = (path) => {
+    const file = path.split("/").pop() ?? "";
+    const m = file.match(/\[(\d{4})(?:-(\d{4}))?\]/);
+    if (!m) return "";
+    return m[2] ? `${m[1]}\u2013${m[2]}` : m[1];
+  };
+  var guideSubtitleFromPath = (path) => {
+    const isCustom = path.startsWith("custom-guides/");
+    const category = isCustom ? "W\u0142asne" : guideCategoryFromPath(path);
+    const years = guideYearsFromPath(path);
+    return [category, years].filter(Boolean).join(" \xB7 ");
   };
   var guideSourceTag = (path) => {
     const file = path.split("/").pop() ?? "";
@@ -15417,9 +15433,15 @@ var _Sources = (() => {
   var CBL_TREE_URL = `https://api.github.com/repos/${CBL_REPO}/git/trees/main?recursive=1`;
   var CBL_RAW_BASE = `https://raw.githubusercontent.com/${CBL_REPO}/main/`;
   var RCO_DOMAIN2 = "https://readcomicsonline.ru";
+  var CUSTOM_REPO = "kamilzogala-png/ultimate-western-comics";
+  var CUSTOM_TREE_URL = `https://api.github.com/repos/${CUSTOM_REPO}/git/trees/main?recursive=1`;
+  var CUSTOM_RAW_BASE = `https://raw.githubusercontent.com/${CUSTOM_REPO}/main/`;
+  var CUSTOM_FOLDER = "custom-guides/";
+  var GUIDE_COVER = `${CUSTOM_RAW_BASE}src/ReadingGuides/includes/icon.png`;
   var SECTION_PAGE_SIZE = 20;
   var VIEW_MORE_PAGE_SIZE = 50;
   var SECTIONS = [
+    { id: "custom", title: "W\u0142asne", folder: "custom-guides/" },
     { id: "marvel_events", title: "Marvel \u2014 Events", folder: "Marvel/Events/" },
     { id: "dc_events", title: "DC \u2014 Events", folder: "DC/Events/" },
     { id: "marvel_mro", title: "Marvel \u2014 Master Reading Order", folder: "Marvel/Master Reading Order/" },
@@ -15432,12 +15454,12 @@ var _Sources = (() => {
     { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.6",
+    version: "1.0.7",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
     authorWebsite: "https://github.com/kamilzogala-png/ultimate-western-comics",
-    description: "Comic reading guides from CBL-ReadingLists \u2014 pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)",
+    description: "Comic reading guides from CBL-ReadingLists (plus custom guides like Avengers: Armageddon from our repo) \u2014 pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)",
     contentRating: import_types2.ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -15497,6 +15519,9 @@ var _Sources = (() => {
       return `https://github.com/${CBL_REPO}/blob/main/${pathFromGuideId(mangaId)}`;
     }
     // -- Guide database -----------------------------------------------------
+    // The CBL tree plus our own custom guides (custom first). A failing
+    // custom tree must not break Discover — it is additive, so it is
+    // skipped silently and only the CBL guides are shown.
     async getGuideTree() {
       if (treeCache) return treeCache;
       const request = App.createRequest({
@@ -15515,15 +15540,30 @@ var _Sources = (() => {
       if (parsed.truncated) {
         throw new Error("Guide list is too large to load \u2014 please report this");
       }
-      treeCache = (parsed.tree ?? []).filter((e) => e.type === "blob" && e.path.endsWith(".cbl")).map((e) => e.path);
+      const cblPaths = (parsed.tree ?? []).filter((e) => e.type === "blob" && e.path.endsWith(".cbl")).map((e) => e.path);
+      const customPaths = await this.getCustomGuidePaths().catch(() => []);
+      treeCache = [...customPaths, ...cblPaths];
       return treeCache;
+    }
+    async getCustomGuidePaths() {
+      const request = App.createRequest({
+        url: CUSTOM_TREE_URL,
+        method: "GET",
+        headers: { "accept": "application/vnd.github+json" }
+      });
+      const response = await this.requestManager.schedule(request, 1);
+      if (response.status !== 200 || !response.data) return [];
+      const parsed = JSON.parse(response.data);
+      if (parsed.truncated) return [];
+      return (parsed.tree ?? []).filter((e) => e.type === "blob" && e.path.startsWith(CUSTOM_FOLDER) && e.path.endsWith(".cbl")).map((e) => e.path);
     }
     async getGuideBooks(guideId) {
       const cached = guideCache.get(guideId);
       if (cached) return cached;
       const path = pathFromGuideId(guideId);
+      const rawBase = path.startsWith(CUSTOM_FOLDER) ? CUSTOM_RAW_BASE : CBL_RAW_BASE;
       const request = App.createRequest({
-        url: CBL_RAW_BASE + path.split("/").map(encodeURIComponent).join("/"),
+        url: rawBase + path.split("/").map(encodeURIComponent).join("/"),
         method: "GET"
       });
       const response = await this.requestManager.schedule(request, 1);
@@ -15544,23 +15584,25 @@ var _Sources = (() => {
       const tag = guideSourceTag(path);
       const category = guideCategoryFromPath(path);
       const publisher = path.split("/")[0];
+      const isCustom = path.startsWith(CUSTOM_FOLDER);
+      const sourceLabel = isCustom ? "W\u0142asne" : "CBL-ReadingLists";
       return App.createSourceManga({
         id: mangaId,
         mangaInfo: App.createMangaInfo({
           titles: [guideTitleFromPath(path)],
-          image: "",
+          image: GUIDE_COVER,
           status: "Completed",
-          author: tag ? `CBL-ReadingLists (${tag})` : "CBL-ReadingLists",
+          author: tag ? `${sourceLabel} (${tag})` : sourceLabel,
           artist: "",
           tags: [App.createTagSection({
             id: "0",
             label: "guide",
             tags: [
               App.createTag({ id: publisher.toLowerCase().replace(/\s+/g, "-"), label: publisher }),
-              App.createTag({ id: "cbl", label: "CBL-ReadingLists" })
+              App.createTag({ id: isCustom ? "custom" : "cbl", label: sourceLabel })
             ]
           })],
-          desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree \u2014 if an issue is on none of them, opening it shows an error.`
+          desc: `Reading guide from ${sourceLabel}${isCustom ? "" : ` (${category})`}. ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree \u2014 if an issue is on none of them, opening it shows an error.`
         })
       });
     }
@@ -15763,10 +15805,20 @@ var _Sources = (() => {
       return best ? best.id : null;
     }
     // -- Homepage sections / view more / search ------------------------------
+    // Sections, view-more and search all sort alphabetically by the
+    // cleaned title — the raw tree order (filenames starting with
+    // "[Marvel] [2015-2016] ...") is not a usable order.
+    sortGuidePaths(paths) {
+      return [...paths].sort((a, b) => {
+        const ta = guideTitleFromPath(a).toLowerCase();
+        const tb = guideTitleFromPath(b).toLowerCase();
+        return ta < tb ? -1 : ta > tb ? 1 : 0;
+      });
+    }
     async getHomePageSections(sectionCallback) {
       const tree = await this.getGuideTree();
       for (const section of SECTIONS) {
-        const paths = tree.filter((p) => p.startsWith(section.folder));
+        const paths = this.sortGuidePaths(tree.filter((p) => p.startsWith(section.folder)));
         const items = paths.slice(0, SECTION_PAGE_SIZE).map((p) => this.guideTile(p));
         if (items.length === 0) continue;
         sectionCallback(App.createHomeSection({
@@ -15785,7 +15837,7 @@ var _Sources = (() => {
       }
       const page = metadata?.page ?? 1;
       const tree = await this.getGuideTree();
-      const paths = tree.filter((p) => p.startsWith(section.folder));
+      const paths = this.sortGuidePaths(tree.filter((p) => p.startsWith(section.folder)));
       const start = (page - 1) * VIEW_MORE_PAGE_SIZE;
       const items = paths.slice(start, start + VIEW_MORE_PAGE_SIZE).map((p) => this.guideTile(p));
       const nextMetadata = start + VIEW_MORE_PAGE_SIZE < paths.length ? { page: page + 1 } : void 0;
@@ -15795,7 +15847,7 @@ var _Sources = (() => {
       const q = (query.title ?? "").trim().toLowerCase();
       const page = query.page ?? 1;
       const tree = await this.getGuideTree();
-      const matches = q ? tree.filter((p) => guideTitleFromPath(p).toLowerCase().includes(q)) : tree;
+      const matches = q ? this.sortGuidePaths(tree.filter((p) => (guideTitleFromPath(p) + " " + guideSubtitleFromPath(p)).toLowerCase().includes(q))) : this.sortGuidePaths(tree);
       const start = (page - 1) * VIEW_MORE_PAGE_SIZE;
       const items = matches.slice(start, start + VIEW_MORE_PAGE_SIZE).map((p) => this.guideTile(p));
       const nextMetadata = start + VIEW_MORE_PAGE_SIZE < matches.length ? { page: page + 1 } : void 0;
@@ -15804,9 +15856,9 @@ var _Sources = (() => {
     guideTile(path) {
       return App.createPartialSourceManga({
         mangaId: guideIdFromPath(path),
-        image: "",
+        image: GUIDE_COVER,
         title: guideTitleFromPath(path),
-        subtitle: guideCategoryFromPath(path)
+        subtitle: guideSubtitleFromPath(path)
       });
     }
     // -- Cloudflare (readcomicsonline.ru) ------------------------------------
