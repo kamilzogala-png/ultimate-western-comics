@@ -15092,6 +15092,7 @@ var _Sources = (() => {
     if (s.startsWith("/")) return RCO_DOMAIN + s;
     return s;
   };
+  var chfClean = (value) => decode((value ?? "").replace(/\s+/g, " ").trim());
   var parseRCOSearch = (data2) => {
     const hits = [];
     try {
@@ -15210,6 +15211,67 @@ var _Sources = (() => {
       pages
     });
   };
+  var BC_DOMAIN = "https://batcave.biz";
+  var parseBatCaveSearch = ($2) => {
+    const hits = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const unit of $2(".readed").toArray()) {
+      const $unit = $2(unit);
+      const $link = $unit.find(".readed__title a");
+      const title = chfClean($link.text());
+      const rawId = $link.attr("href") ?? "";
+      const mangaId = rawId.replace(/^https?:\/\/batcave\.biz\//, "").replace(/\.html$/, "").trim();
+      if (!title || !mangaId || seen.has(mangaId)) continue;
+      seen.add(mangaId);
+      hits.push({ id: mangaId, title: decode(title) });
+    }
+    return hits;
+  };
+  var parseBatCaveChapters = ($2, mangaId) => {
+    const chapterScript = $2(".page__chapters-list script").filter((_, el) => {
+      const content = $2(el).html();
+      return content ? content.includes("__DATA__") : false;
+    }).first().html() || "";
+    const jsonMatch = chapterScript.match(/window\.__DATA__\s*=\s*({[\s\S]*?});/);
+    if (!jsonMatch || !jsonMatch[1]) {
+      throw new Error("No JSON data found");
+    }
+    const parsedData = JSON.parse(jsonMatch[1]);
+    const chapters = [];
+    for (const chapter of parsedData.chapters ?? []) {
+      if (!chapter.id || typeof chapter.id !== "number") continue;
+      const [day, month, year] = chapter.date.split(".").map(Number);
+      const isoDate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      chapters.push(App.createChapter({
+        id: chapter.id.toString(),
+        chapNum: chapter.posi,
+        name: decode(chapter.title || `Chapter ${chapter.posi}`),
+        time: new Date(isoDate),
+        langCode: "\u{1F1EC}\u{1F1E7}"
+      }));
+    }
+    if (chapters.length == 0) {
+      throw new Error(`Couldn't find any chapters for mangaId: ${mangaId}!`);
+    }
+    return chapters;
+  };
+  var bcNormalizeImageUrl = (raw) => {
+    const url = raw.replace(/\\\//g, "/").trim();
+    if (url.startsWith("http")) return url;
+    return url.startsWith("/") ? `${BC_DOMAIN}${url}` : `${BC_DOMAIN}/${url}`;
+  };
+  var parseBatCaveChapterPages = (data2, mangaId, chapterId) => {
+    const parsed = JSON.parse(data2);
+    const pages = (parsed.data?.images ?? []).map(bcNormalizeImageUrl);
+    if (pages.length == 0) {
+      throw new Error(`Couldn't find any pages for chapterId: ${chapterId}!`);
+    }
+    return App.createChapterDetails({
+      id: chapterId,
+      mangaId,
+      pages
+    });
+  };
   var CHF_DOMAIN = "https://comichubfree.com";
   var CHF_MONTHS = {
     Jan: 0,
@@ -15225,7 +15287,6 @@ var _Sources = (() => {
     Nov: 10,
     Dec: 11
   };
-  var chfClean = (value) => decode((value ?? "").replace(/\s+/g, " ").trim());
   var chfAbsUrl = (value, base) => {
     if (!value) return "";
     const url = chfClean(value);
@@ -15361,15 +15422,21 @@ var _Sources = (() => {
     { id: "marvel_events", title: "Marvel \u2014 Events", folder: "Marvel/Events/" },
     { id: "dc_events", title: "DC \u2014 Events", folder: "DC/Events/" },
     { id: "marvel_mro", title: "Marvel \u2014 Master Reading Order", folder: "Marvel/Master Reading Order/" },
-    { id: "dc_mro", title: "DC \u2014 Master Reading Order", folder: "DC/Master Reading Order/" }
+    { id: "dc_mro", title: "DC \u2014 Master Reading Order", folder: "DC/Master Reading Order/" },
+    { id: "marvel_characters", title: "Marvel \u2014 Postacie", folder: "Marvel/Characters/" },
+    { id: "dc_characters", title: "DC \u2014 Postacie", folder: "DC/Characters/" },
+    { id: "marvel_creators", title: "Marvel \u2014 Tw\xF3rcy", folder: "Marvel/Creator Runs/" },
+    { id: "dc_creators", title: "DC \u2014 Tw\xF3rcy", folder: "DC/Creator Runs/" },
+    { id: "marvel_teams", title: "Marvel \u2014 Dru\u017Cyny", folder: "Marvel/Teams/" },
+    { id: "dc_teams", title: "DC \u2014 Dru\u017Cyny", folder: "DC/Teams/" }
   ];
   var ReadingGuidesInfo = {
-    version: "1.0.1",
+    version: "1.0.2",
     name: "ReadingGuides",
     icon: "icon.png",
     author: "Muse",
     authorWebsite: "https://github.com/kamilzogala-png/ultimate-western-comics",
-    description: "Comic reading guides from CBL-ReadingLists \u2014 pick a guide and read its issues in order (via ReadComicsOnline, with ComicHubFree as fallback)",
+    description: "Comic reading guides from CBL-ReadingLists \u2014 pick a guide and read its issues in order (via ReadComicsOnline, BatCave, then ComicHubFree)",
     contentRating: import_types2.ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -15398,10 +15465,18 @@ var _Sources = (() => {
             };
             if (request.url?.startsWith(RCO_DOMAIN2)) {
               headers["referer"] = `${RCO_DOMAIN2}/`;
+            } else if (request.url?.startsWith(BC_DOMAIN)) {
+              headers["origin"] = BC_DOMAIN;
+              headers["referer"] = BC_DOMAIN;
+              headers["accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
+              headers["accept-language"] = "en-US,en;q=0.5";
+              headers["accept-encoding"] = "gzip, deflate, br";
+              headers["x-requested-with"] = "com.batcave.android";
             } else if (request.url?.startsWith(CHF_DOMAIN)) {
               headers["referer"] = `${CHF_DOMAIN}/`;
             }
             request.headers = headers;
+            request.url = request.url.replace(/^http:/, "https:");
             return request;
           },
           interceptResponse: async (response) => {
@@ -15477,7 +15552,7 @@ var _Sources = (() => {
               App.createTag({ id: "cbl", label: "CBL-ReadingLists" })
             ]
           })],
-          desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, with ComicHubFree as a fallback \u2014 if an issue is on neither site, opening it shows an error.`
+          desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, then BatCave, then ComicHubFree \u2014 if an issue is on none of them, opening it shows an error.`
         })
       });
     }
@@ -15495,16 +15570,58 @@ var _Sources = (() => {
         group: ""
       }));
     }
+    // Providers are tried in order — ReadComicsOnline, BatCave,
+    // ComicHubFree — and a provider that has the series but not the issue
+    // (or no pages) falls through to the next one instead of failing.
     async getChapterDetails(mangaId, chapterId) {
       const book = bookFromChapterId(chapterId);
-      const resolved = await this.resolveSeries(book);
-      if (!resolved) {
-        throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline or ComicHubFree`);
+      const errors = [];
+      for (const provider of ["rco", "batcave", "chf"]) {
+        try {
+          const id = await this.resolveSeriesFor(provider, book);
+          if (!id) continue;
+          const details = await this.fetchChapterFor(provider, mangaId, chapterId, book, id);
+          if (details.pages.length > 0) return details;
+        } catch (e) {
+          errors.push(e);
+        }
       }
-      if (resolved.provider === "rco") {
-        return this.getChapterDetailsRCO(mangaId, chapterId, book, resolved.id);
+      const cfError = errors.find((e) => e.message.includes("CLOUDFLARE BYPASS ERROR"));
+      if (cfError) throw cfError;
+      throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline, BatCave or ComicHubFree`);
+    }
+    async fetchChapterFor(provider, mangaId, chapterId, book, providerMangaId) {
+      if (provider === "rco") return this.getChapterDetailsRCO(mangaId, chapterId, book, providerMangaId);
+      if (provider === "batcave") return this.getChapterDetailsBatCave(mangaId, chapterId, book, providerMangaId);
+      return this.getChapterDetailsCHF(mangaId, chapterId, book, providerMangaId);
+    }
+    async getChapterDetailsBatCave(mangaId, chapterId, book, bcMangaId) {
+      const chaptersRequest = App.createRequest({
+        url: `${BC_DOMAIN}/${bcMangaId}.html`,
+        method: "GET"
+      });
+      const chaptersResponse = await this.requestManager.schedule(chaptersRequest, 1);
+      this.checkBatCaveGuard(chaptersResponse);
+      const $chapters = load(chaptersResponse.data);
+      const bcChapters = parseBatCaveChapters($chapters, bcMangaId);
+      const chapter = pickChapter(bcChapters, book.number);
+      if (!chapter) {
+        throw new Error(`Issue ${book.series} #${book.number} was not found on BatCave (series found, issue missing)`);
       }
-      return this.getChapterDetailsCHF(mangaId, chapterId, book, resolved.id);
+      const newsId = bcMangaId.split("-")[0];
+      const pagesRequest = App.createRequest({
+        url: `${BC_DOMAIN}/engine/ajax/controller.php?mod=api&action=reader/getChapterData`,
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        data: `news_id=${newsId}&chapter_id=${chapter.id}`
+      });
+      const pagesResponse = await this.requestManager.schedule(pagesRequest, 1);
+      this.checkBatCaveGuard(pagesResponse);
+      const details = parseBatCaveChapterPages(pagesResponse.data, mangaId, chapterId);
+      if (details.pages.length === 0) {
+        throw new Error(`Issue ${book.series} #${book.number} has no pages on BatCave`);
+      }
+      return details;
     }
     async getChapterDetailsRCO(mangaId, chapterId, book, rcoMangaId) {
       const chaptersRequest = App.createRequest({
@@ -15560,19 +15677,16 @@ var _Sources = (() => {
       }
       return details;
     }
-    // -- Series resolution: ReadComicsOnline first, ComicHubFree fallback ---
-    async resolveSeries(book) {
-      const key = `${book.series}|${book.volume}`;
+    // -- Series resolution: ReadComicsOnline, then BatCave, then ComicHubFree
+    async resolveSeriesFor(provider, book) {
+      const key = `${provider}|${book.series}|${book.volume}`;
       if (seriesCache.has(key)) return seriesCache.get(key);
-      const rco = await this.resolveSeriesRCO(book);
-      if (rco) {
-        seriesCache.set(key, { provider: "rco", id: rco });
-        return { provider: "rco", id: rco };
-      }
-      const chf = await this.resolveSeriesCHF(book);
-      const resolved = chf ? { provider: "chf", id: chf } : null;
-      seriesCache.set(key, resolved);
-      return resolved;
+      let id = null;
+      if (provider === "rco") id = await this.resolveSeriesRCO(book);
+      else if (provider === "batcave") id = await this.resolveSeriesBatCave(book);
+      else id = await this.resolveSeriesCHF(book);
+      seriesCache.set(key, id);
+      return id;
     }
     async resolveSeriesRCO(book) {
       const request = App.createRequest({
@@ -15583,6 +15697,21 @@ var _Sources = (() => {
       this.CloudFlareError(response.status);
       this.checkChallengePage(response.data);
       const hits = parseRCOSearch(response.data);
+      const best = pickSeries(hits, book.series, book.volume);
+      return best ? best.id : null;
+    }
+    async resolveSeriesBatCave(book) {
+      const hits = [];
+      for (const page of [1, 2]) {
+        const request = App.createRequest({
+          url: `${BC_DOMAIN}/search/${encodeURIComponent(book.series)}/page/${page}/`,
+          method: "GET"
+        });
+        const response = await this.requestManager.schedule(request, 1);
+        this.checkBatCaveGuard(response);
+        const $2 = load(response.data);
+        hits.push(...parseBatCaveSearch($2));
+      }
       const best = pickSeries(hits, book.series, book.volume);
       return best ? best.id : null;
     }
@@ -15653,6 +15782,17 @@ var _Sources = (() => {
       if (status == 503 || status == 403) {
         throw new Error(`CLOUDFLARE BYPASS ERROR:
 Please go to the homepage of <${_ReadingGuides.name}> and press the cloud icon.`);
+      }
+    }
+    // BatCave's challenge detection, mirrored from the BatCave source: the
+    // challenge page can come back as HTTP 200. Its bypass is separate —
+    // the cloud button on the BatCave tab, not on the Guides tab.
+    checkBatCaveGuard(response) {
+      const body = response.data ?? "";
+      const isChallengePage = body.includes("powNonce") && body.includes('"/_v"');
+      if (response.headers?.location?.includes("/_c?") || response.status === 403 || response.status === 503 || isChallengePage) {
+        throw new Error(`CLOUDFLARE BYPASS ERROR:
+Please go to the homepage of BatCave and press the cloud icon.`);
       }
     }
     // Cloudflare often serves its challenge page with HTTP 200, so the status
