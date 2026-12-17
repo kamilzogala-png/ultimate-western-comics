@@ -15538,7 +15538,7 @@ var _Sources = (() => {
     }
   }
   var BatCaveInfo = {
-    version: "0.0.10",
+    version: "0.0.11",
     name: "BatCave",
     description: `Extension that pulls manga from ${DOMAIN2}`,
     author: "Karrot",
@@ -15839,6 +15839,21 @@ var _Sources = (() => {
         id: chapterId,
         mangaId,
         pages
+      });
+    }
+    // Deprecated sync alias: Paperback 0.8.11 calls getCloudflareBypassRequest
+    // (no Async suffix); 0.8.7 sources only shipped the Async variant, so the
+    // Cloudflare bypass was broken on that app version. Same request as the
+    // Async version, minus the awaited user-agent (the app applies its
+    // default UA when the request runs).
+    getCloudflareBypassRequest() {
+      return App.createRequest({
+        url: DOMAIN2,
+        method: "GET",
+        headers: {
+          referer: DOMAIN2,
+          origin: DOMAIN2
+        }
       });
     }
     async getCloudflareBypassRequestAsync() {
