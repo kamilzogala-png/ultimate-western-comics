@@ -93,13 +93,13 @@ const absImage = (src: string): string => {
     return s
 }
 
-export interface RCOSearchHit {
+export interface SeriesHit {
     id: string
     title: string
 }
 
-export const parseRCOSearch = (data: string): RCOSearchHit[] => {
-    const hits: RCOSearchHit[] = []
+export const parseRCOSearch = (data: string): SeriesHit[] => {
+    const hits: SeriesHit[] = []
     try {
         const parsed = JSON.parse(data)
         for (const item of parsed.suggestions ?? []) {
@@ -114,26 +114,51 @@ export const parseRCOSearch = (data: string): RCOSearchHit[] => {
 
 const normalize = (s: string): string =>
     s.toLowerCase()
-        .replace(/\(\d{4}\)/g, '')
+        .replace(/\(\d{4}[^)]*\)/g, '')
         .replace(/[^a-z0-9]+/g, '')
 
-// Pick the best RCO series for a CBL book: exact title match wins; among
+// Year from a title like "Avengers (2016-)", "Secret Wars (2015-2016)" or
+// "Avengers (2012)". Returns null when the title carries no year.
+const titleYear = (t: string): number | null => {
+    const m = t.match(/\((\d{4})(?:-\d{0,4})?\)/)
+    return m ? Number(m[1]) : null
+}
+
+// Pick the best series for a CBL book: exact title match wins; among
 // "starts with" matches prefer the one whose year matches the CBL volume.
-export const pickRCOSeries = (hits: RCOSearchHit[], series: string, volume: string): RCOSearchHit | null => {
+// A candidate whose year is more than 1 year away from the CBL volume is
+// rejected — sites date series differently (e.g. ComicHubFree labels the
+// Hickman Avengers run "(2013)" while CBL says volume 2012), so a 1-year
+// tolerance is allowed, but a different run (Avengers 2016 for volume
+// 2012) must never win.
+export const pickSeries = (hits: SeriesHit[], series: string, volume: string): SeriesHit | null => {
     const want = normalize(series)
     if (!want) return null
-    let best: RCOSearchHit | null = null
+    const wantYear = volume ? Number(volume) : NaN
+    let best: SeriesHit | null = null
     let bestScore = -1
     for (const hit of hits) {
         const title = hit.title
         const norm = normalize(title)
+        const y = titleYear(title)
         let score = -1
-        if (norm === want) score = 100
-        else if (norm.startsWith(want)) score = 50
-        else if (want.startsWith(norm) && norm.length > 3) score = 10
+        if (norm === want) {
+            score = 100
+        } else if (norm.startsWith(want)) {
+            // "Avengers MU" / "Avengers: Shards of Infinity" are different
+            // series, not the plain "Avengers" — a letter right after the
+            // series name only counts when the title's year matches the
+            // CBL volume (same series, subtitled edition).
+            const rest = norm.slice(want.length)
+            if (!rest || /^\d/.test(rest)) score = 50
+            else if (y !== null && !isNaN(wantYear) && Math.abs(y - wantYear) <= 1) score = 50
+            else continue
+        } else if (want.startsWith(norm) && norm.length > 3) {
+            score = 10
+        }
         if (score < 0) continue
-        const yearMatch = title.match(/\((\d{4})\)/)
-        if (yearMatch && volume && yearMatch[1] === volume) score += 25
+        if (!isNaN(wantYear) && y !== null && Math.abs(y - wantYear) > 1) continue
+        if (y !== null && !isNaN(wantYear) && y === wantYear) score += 25
         if (score > bestScore) {
             bestScore = score
             best = hit
@@ -184,8 +209,10 @@ export const parseRCOChapters = ($: CheerioAPI, mangaId: string): Chapter[] => {
     })
 }
 
-// Match a CBL issue number against the RCO chapter list.
-export const pickRCOChapter = (chapters: Chapter[], number: string): Chapter | null => {
+// Match a CBL issue number against a chapter list (works for both
+// providers: RCO chapters have ids like "35" / "annual2025", CHF chapters
+// have paths like "/avengers/issue-35" with chapNum from the path).
+export const pickChapter = (chapters: Chapter[], number: string): Chapter | null => {
     const want = number.trim().toLowerCase()
     if (!want) return null
     const num = Number(want)
@@ -218,6 +245,176 @@ export const parseRCOChapterDetails = ($: CheerioAPI, mangaId: string, chapterId
             const src = ($(image).attr('data-src') || $(image).attr('src') || '').trim()
             if (src) pages.push(absImage(src))
         }
+    }
+
+    return App.createChapterDetails({
+        id: chapterId,
+        mangaId: mangaId,
+        pages: pages
+    })
+}
+
+// ---------------------------------------------------------------------------
+// ComicHubFree fallback — the Hickman runs (Avengers 2012, New Avengers
+// 2013, Secret Wars 2015) are NOT on readcomicsonline.ru at all (search
+// returns 0 hits, direct slugs 404), but all three ARE on
+// comichubfree.com, which has no Cloudflare. Search:
+//   GET /search-comic?key=<title>&page=<n>  (HTML, 20 results per page;
+//   the main series can sit on page 2, so the caller fetches pages 1-2)
+// Series pages are /comic/<slug>; chapters are table rows linking to
+// /<slug>/issue-<n>; chapter pages are read via /<slug>/issue-<n>/all.
+// Parsing is adapted from the ComicHubFree source in this repo.
+// ---------------------------------------------------------------------------
+
+export const CHF_DOMAIN = 'https://comichubfree.com'
+
+const CHF_MONTHS: Record<string, number> = {
+    Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+    Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11
+}
+
+const chfClean = (value: string | undefined): string =>
+    decodeHTMLEntity((value ?? '').replace(/\s+/g, ' ').trim())
+
+const chfAbsUrl = (value: string | undefined, base: string): string => {
+    if (!value) return ''
+    const url = chfClean(value)
+    if (!url || url.startsWith('data:')) return ''
+    if (url.startsWith('//')) return 'https:' + url
+    if (/^https?:\/\//i.test(url)) return url
+    if (url.startsWith('/')) return base + url
+    return base + '/' + url.replace(/^\/+/, '')
+}
+
+const chfPathFromUrl = (value: string, base: string): string => {
+    try {
+        return new URL(value.startsWith('http') ? value : base + value).pathname
+    } catch {
+        return value.replace(base, '').split(/[?#]/)[0]
+    }
+}
+
+const chfImgSrc = ($: CheerioAPI, el: unknown): string => {
+    const $img = $(el as never)
+    return $img.attr('data-src') ?? $img.attr('data-original') ?? $img.attr('data-lazy') ?? $img.attr('src') ?? ''
+}
+
+export const parseCHFSearch = ($: CheerioAPI): SeriesHit[] => {
+    const hits: SeriesHit[] = []
+    const seen = new Set<string>()
+    for (const box of $('div.cartoon-box').toArray()) {
+        const $box = $(box)
+        const href = $box.find('a.image').attr('href') ?? $box.find('a[href*="/comic/"]').attr('href') ?? ''
+        if (!href) continue
+        const path = chfPathFromUrl(chfAbsUrl(href, CHF_DOMAIN), CHF_DOMAIN)
+        if (!path || seen.has(path)) continue
+        seen.add(path)
+        let title = chfClean($box.find('h3').first().text())
+        if (!title) title = chfClean($box.find('img').first().attr('alt'))
+        if (!title) title = path.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') ?? ''
+        hits.push({ id: path, title: decodeHTMLEntity(title) })
+    }
+    return hits
+}
+
+const chfParseDate = (value: string): Date => {
+    const match = value.match(/(\d{1,2})-([A-Za-z]{3})-(\d{4})/)
+    if (match) {
+        const month = CHF_MONTHS[match[2]]
+        if (month !== undefined) return new Date(Number(match[3]), month, Number(match[1]))
+    }
+    return new Date(0)
+}
+
+const chfChapterNumber = (path: string, title: string): number => {
+    // Prefer the chapter slug: titles can start with a year (e.g.
+    // "Invincible (2003) _TPB_25_...") which must not be mistaken for the
+    // issue number.
+    const fromPath = path.match(/(?:issue|chapter|tpb)[-_ ]?(\d+(?:\.\d+)?)/i)
+    if (fromPath) return parseFloat(fromPath[1] ?? '0')
+    const fromTitle = title.match(/(?:issue|chapter|tpb)\s*_?\s*#?\s*(\d+(?:\.\d+)?)/i) ?? title.match(/#\s*(\d+(?:\.\d+)?)/)
+    if (fromTitle) return parseFloat(fromTitle[1] ?? '0')
+    return 0
+}
+
+export const parseCHFChapters = ($: CheerioAPI, mangaId: string): Chapter[] => {
+    const chapters: Chapter[] = []
+    const seen = new Set<string>()
+    let sortingIndex = 0
+
+    for (const row of $('tr').toArray()) {
+        const $row = $(row)
+        const $link = $row.find('a').first()
+        if (!$link.length) continue
+        const href = $link.attr('href') ?? ''
+        const chapterUrl = chfAbsUrl(href, CHF_DOMAIN)
+        const chapterPath = chfPathFromUrl(chapterUrl, CHF_DOMAIN)
+        if (!chapterPath || seen.has(chapterPath)) continue
+        seen.add(chapterPath)
+
+        const title = chfClean($link.text()) || chapterPath.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || ''
+        const dateText = chfClean($row.text())
+        const time = chfParseDate(dateText)
+        const chapNum = chfChapterNumber(chapterPath, title) || chapters.length + 1
+
+        chapters.push(App.createChapter({
+            id: chapterPath,
+            name: decodeHTMLEntity(title),
+            langCode: '🇬🇧',
+            chapNum: chapNum,
+            time: time,
+            sortingIndex
+        }))
+        sortingIndex--
+    }
+
+    if (chapters.length == 0) {
+        throw new Error(`Couldn't find any chapters for mangaId: ${mangaId}!`)
+    }
+
+    return chapters.map(chapter => {
+        chapter.sortingIndex += chapters.length
+        return chapter
+    })
+}
+
+const chfIsPageImageCandidate = (tagHtml: string, url: string, chapterUrl: string, base: string): boolean => {
+    const path = chfPathFromUrl(url, base).toLowerCase()
+    if (!path || !/\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)) return false
+    if (
+        path.includes('/images/site/') ||
+        /(?:^|\/)(?:ajaxloader|favicon|icon|loading|logo|placeholder)[^/]*\.(?:avif|gif|jpe?g|png|svg|webp)$/i.test(path)
+    ) {
+        return false
+    }
+
+    const chapterPath = chfPathFromUrl(chapterUrl, base).replace(/\/all\/?$/i, '').replace(/\/+$/, '').toLowerCase()
+    const belongsToChapter = chapterPath !== '' && path.startsWith(chapterPath + '/')
+    const numericPagePath = /\/\d+\/\d+\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)
+    const altMatch = tagHtml.match(/\balt\s*=\s*(["'])(.*?)\1/i)
+    const alt = altMatch ? altMatch[2] : ''
+    const itemPropMatch = tagHtml.match(/\bitemprop\s*=\s*(["'])(.*?)\1/i)
+    const itemProp = itemPropMatch ? itemPropMatch[2] : ''
+    const identifiedAsPage = /\bpage\s*#?\s*\d+\b/i.test(alt) && /contenturl/i.test(itemProp)
+
+    return (belongsToChapter && numericPagePath) || identifiedAsPage
+}
+
+export const parseCHFChapterDetails = ($: CheerioAPI, mangaId: string, chapterId: string): ChapterDetails => {
+    const chapterUrl = CHF_DOMAIN + chapterId
+    const pages: string[] = []
+    const seen = new Set<string>()
+
+    for (const img of $('img.chapter_img').toArray()) {
+        const tagHtml = $.html(img)
+        const src = chfAbsUrl(chfImgSrc($, img), CHF_DOMAIN)
+        if (!src || seen.has(src) || !chfIsPageImageCandidate(tagHtml, src, chapterUrl, CHF_DOMAIN)) continue
+        seen.add(src)
+        pages.push(src)
+    }
+
+    if (pages.length == 0) {
+        throw new Error(`Couldn't find any pages for chapterId: ${chapterId}!`)
     }
 
     return App.createChapterDetails({

@@ -26,23 +26,31 @@ import {
     guideSourceTag,
     guideCategoryFromPath,
     parseRCOSearch,
-    pickRCOSeries,
+    pickSeries,
     parseRCOChapters,
-    pickRCOChapter,
-    parseRCOChapterDetails
+    pickChapter,
+    parseRCOChapterDetails,
+    CHF_DOMAIN,
+    parseCHFSearch,
+    parseCHFChapters,
+    parseCHFChapterDetails
 } from './ReadingGuidesParser'
 
 // Reading guides from the CBL-ReadingLists database
 // (https://github.com/DieselTech/CBL-ReadingLists — 1700+ reading lists in
 // .cbl format, built from CBRO / CMRO / Comic Book Herald / League of Comic
 // Geeks / Marvel Guides). A guide is an ordered list of issues; the pages
-// for each issue are fetched from readcomicsonline.ru (the same site the
-// ReadComicsOnline source reads), so this source needs the Cloudflare
-// bypass for that site too — press the cloud icon on the Guides tab once.
+// for each issue are fetched from readcomicsonline.ru first, and from
+// comichubfree.com as a fallback (the Hickman runs — Avengers 2012, New
+// Avengers 2013, Secret Wars 2015 — are not on ReadComicsOnline at all,
+// but all three are on ComicHubFree, which needs no Cloudflare bypass).
+// The ReadComicsOnline part needs the bypass — press the cloud icon on
+// the Guides tab once.
 //
 // NOTE: Paperback sources are isolated — one source cannot hand a comic to
 // another source. This source therefore resolves and fetches the pages
-// itself; it does not (and cannot) delegate to the ReadComicsOnline addon.
+// itself; it does not (and cannot) delegate to the ReadComicsOnline or
+// ComicHubFree addons.
 
 const CBL_REPO = 'DieselTech/CBL-ReadingLists'
 const CBL_TREE_URL = `https://api.github.com/repos/${CBL_REPO}/git/trees/main?recursive=1`
@@ -61,12 +69,12 @@ const SECTIONS: { id: string, title: string, folder: string }[] = [
 ]
 
 export const ReadingGuidesInfo: SourceInfo = {
-    version: '1.0.0',
+    version: '1.0.1',
     name: 'ReadingGuides',
     icon: 'icon.png',
     author: 'Muse',
     authorWebsite: 'https://github.com/kamilzogala-png/ultimate-western-comics',
-    description: 'Comic reading guides from CBL-ReadingLists — pick a guide and read its issues in order (via ReadComicsOnline)',
+    description: 'Comic reading guides from CBL-ReadingLists — pick a guide and read its issues in order (via ReadComicsOnline, with ComicHubFree as fallback)',
     contentRating: ContentRating.MATURE,
     websiteBaseURL: `https://github.com/${CBL_REPO}`,
     sourceTags: [],
@@ -74,10 +82,10 @@ export const ReadingGuidesInfo: SourceInfo = {
 }
 
 // In-memory caches for the app session: the guide tree (756 KB, one GitHub
-// API call), parsed guides, and resolved series -> RCO mangaId lookups.
+// API call), parsed guides, and resolved series -> provider + id lookups.
 let treeCache: string[] | null = null
 const guideCache = new Map<string, CBLBook[]>()
-const seriesCache = new Map<string, string | null>()
+const seriesCache = new Map<string, { provider: 'rco' | 'chf', id: string } | null>()
 
 const guideIdFromPath = (path: string): string => 'cbl:' + encodeURIComponent(path)
 const pathFromGuideId = (guideId: string): string => decodeURIComponent(guideId.replace(/^cbl:/, ''))
@@ -102,6 +110,8 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                 }
                 if (request.url?.startsWith(RCO_DOMAIN)) {
                     headers['referer'] = `${RCO_DOMAIN}/`
+                } else if (request.url?.startsWith(CHF_DOMAIN)) {
+                    headers['referer'] = `${CHF_DOMAIN}/`
                 }
                 request.headers = headers
                 return request
@@ -186,7 +196,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
                         App.createTag({ id: 'cbl', label: 'CBL-ReadingLists' })
                     ]
                 })],
-                desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline — if an issue is not available there, opening it shows an error.`
+                desc: `Reading guide from CBL-ReadingLists (${category}). ${books.length} issues in reading order. Issues are fetched from ReadComicsOnline first, with ComicHubFree as a fallback — if an issue is on neither site, opening it shows an error.`
             })
         })
     }
@@ -208,11 +218,18 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
 
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
         const book = bookFromChapterId(chapterId)
-        const rcoMangaId = await this.resolveSeries(book)
-        if (!rcoMangaId) {
-            throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline`)
+        const resolved = await this.resolveSeries(book)
+        if (!resolved) {
+            throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline or ComicHubFree`)
         }
 
+        if (resolved.provider === 'rco') {
+            return this.getChapterDetailsRCO(mangaId, chapterId, book, resolved.id)
+        }
+        return this.getChapterDetailsCHF(mangaId, chapterId, book, resolved.id)
+    }
+
+    async getChapterDetailsRCO(mangaId: string, chapterId: string, book: CBLBook, rcoMangaId: string): Promise<ChapterDetails> {
         const chaptersRequest = App.createRequest({
             url: `${RCO_DOMAIN}/comic/${rcoMangaId}`,
             method: 'GET'
@@ -223,7 +240,7 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         const $chapters = cheerio.load(chaptersResponse.data as string)
         const rcoChapters = parseRCOChapters($chapters, rcoMangaId)
 
-        const chapter = pickRCOChapter(rcoChapters, book.number)
+        const chapter = pickChapter(rcoChapters, book.number)
         if (!chapter) {
             throw new Error(`Issue ${book.series} #${book.number} was not found on ReadComicsOnline (series found, issue missing)`)
         }
@@ -243,12 +260,53 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         return details
     }
 
-    // -- RCO series resolution ----------------------------------------------
+    async getChapterDetailsCHF(mangaId: string, chapterId: string, book: CBLBook, chfMangaId: string): Promise<ChapterDetails> {
+        const chaptersRequest = App.createRequest({
+            url: `${CHF_DOMAIN}${chfMangaId}`,
+            method: 'GET'
+        })
+        const chaptersResponse = await this.requestManager.schedule(chaptersRequest, 1)
+        this.CloudFlareError(chaptersResponse.status)
+        const $chapters = cheerio.load(chaptersResponse.data as string)
+        const chfChapters = parseCHFChapters($chapters, chfMangaId)
 
-    async resolveSeries(book: CBLBook): Promise<string | null> {
+        const chapter = pickChapter(chfChapters, book.number)
+        if (!chapter) {
+            throw new Error(`Issue ${book.series} #${book.number} was not found on ComicHubFree (series found, issue missing)`)
+        }
+
+        const pagesRequest = App.createRequest({
+            url: `${CHF_DOMAIN}${chapter.id.replace(/\/$/, '')}/all`,
+            method: 'GET'
+        })
+        const pagesResponse = await this.requestManager.schedule(pagesRequest, 1)
+        this.CloudFlareError(pagesResponse.status)
+        const $pages = cheerio.load(pagesResponse.data as string)
+        const details = parseCHFChapterDetails($pages, mangaId, chapter.id)
+        if (details.pages.length === 0) {
+            throw new Error(`Issue ${book.series} #${book.number} has no pages on ComicHubFree`)
+        }
+        return details
+    }
+
+    // -- Series resolution: ReadComicsOnline first, ComicHubFree fallback ---
+
+    async resolveSeries(book: CBLBook): Promise<{ provider: 'rco' | 'chf', id: string } | null> {
         const key = `${book.series}|${book.volume}`
-        if (seriesCache.has(key)) return seriesCache.get(key) as string | null
+        if (seriesCache.has(key)) return seriesCache.get(key) as { provider: 'rco' | 'chf', id: string } | null
 
+        const rco = await this.resolveSeriesRCO(book)
+        if (rco) {
+            seriesCache.set(key, { provider: 'rco', id: rco })
+            return { provider: 'rco', id: rco }
+        }
+        const chf = await this.resolveSeriesCHF(book)
+        const resolved = chf ? { provider: 'chf' as const, id: chf } : null
+        seriesCache.set(key, resolved)
+        return resolved
+    }
+
+    async resolveSeriesRCO(book: CBLBook): Promise<string | null> {
         const request = App.createRequest({
             url: `${RCO_DOMAIN}/search?query=${encodeURIComponent(book.series)}`,
             method: 'GET'
@@ -257,10 +315,26 @@ export class ReadingGuides implements SearchResultsProviding, MangaProviding, Ch
         this.CloudFlareError(response.status)
         this.checkChallengePage(response.data as string)
         const hits = parseRCOSearch(response.data as string)
-        const best = pickRCOSeries(hits, book.series, book.volume)
-        const resolved = best ? best.id : null
-        seriesCache.set(key, resolved)
-        return resolved
+        const best = pickSeries(hits, book.series, book.volume)
+        return best ? best.id : null
+    }
+
+    async resolveSeriesCHF(book: CBLBook): Promise<string | null> {
+        // The main series can sit on page 2 of the search results
+        // (e.g. /comic/avengers), so fetch pages 1 and 2.
+        const hits: { id: string, title: string }[] = []
+        for (const page of [1, 2]) {
+            const request = App.createRequest({
+                url: `${CHF_DOMAIN}/search-comic?key=${encodeURIComponent(book.series)}&page=${page}`,
+                method: 'GET'
+            })
+            const response = await this.requestManager.schedule(request, 1)
+            this.CloudFlareError(response.status)
+            const $ = cheerio.load(response.data as string)
+            hits.push(...parseCHFSearch($))
+        }
+        const best = pickSeries(hits, book.series, book.volume)
+        return best ? best.id : null
     }
 
     // -- Homepage sections / view more / search ------------------------------
